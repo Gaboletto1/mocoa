@@ -15,13 +15,17 @@ const args = process.argv.slice(2), EJ = args.includes('--ejecutar');
 const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const A = (s) => ethers.getAddress(s.toLowerCase());
 const D = {
-  MARKET: A('0x6721171be0f90eA6BFd74837787327eF810775D3'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
+  MARKET: null, // Marketplace v7: se fija abajo (--market 0x.. o deployed-v7.json)
+  KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
   RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'), ESCROW: A('0x5149e014810c38883B436F54507C5D839634ffA4'), RETRACT: A('0xb1126AeadbB6dDefC77648f22d9788b4305df032'), DEPLOYER: A('0xAabd0aeBA6249fca5E398073791624EAF881Ef0E'),
 };
 const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { maximumFractionDigits: 2 });
 (async () => {
+  { const mi = args.indexOf('--market'); let m = mi >= 0 ? args[mi + 1] : null;
+    if (!m) { try { m = JSON.parse(fs.readFileSync('deployed-v7.json', 'utf8')).ClubberMarketplaceV7; } catch { /* sin archivo */ } }
+    if (!m || !ethers.isAddress(m)) fallo('Falta el Marketplace v7: usa --market 0x.. o despliega antes con desplegar-v7.js'); D.MARKET = A(m); }
   if (!process.env.RPC_URL) fallo('Falta RPC_URL en .env');
   const f = [path.join(__dirname, 'FirstListingReward.sol'), path.join('contracts', 'FirstListingReward.sol')].find((x) => fs.existsSync(x));
   if (!f) fallo('No encuentro FirstListingReward.sol');

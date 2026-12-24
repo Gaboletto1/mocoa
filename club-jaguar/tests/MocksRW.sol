@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 contract RMarket {
-    struct L { address seller; uint256 price; bool active; bool sold; }
+    struct L { address seller; uint256 price; bool active; uint256 stock; }
     L[] public ls;
-    function add(address s,uint256 p) external { ls.push(L(s,p,true,false)); }
+    function add(address s,uint256 p) external { ls.push(L(s,p,true,1)); }
     function setActive(uint256 i,bool a) external { ls[i].active=a; }
-    function setSold(uint256 i,bool v) external { ls[i].sold=v; }
-    mapping(uint256=>address) public buyerOf; mapping(uint256=>uint256) public txOf;
-    function setPurchase(uint256 i,address b,uint256 tx_) external { buyerOf[i]=b; txOf[i]=tx_; }
-    function purchases(uint256 i) external view returns (address,uint256,bool,uint256) { return (buyerOf[i],txOf[i],false,0); }
-    function listings(uint256 i) external view returns (address,uint256,uint8,uint8,uint8,uint256,bool,bool,bool,string memory) {
-        L storage l = ls[i]; return (l.seller,l.price,1,0,0,0,false,l.active,l.sold,"");
+    function setStock(uint256 i,uint256 v) external { ls[i].stock=v; }
+    mapping(uint256=>address) public buyerOf; mapping(uint256=>uint256) public txOf; mapping(uint256=>uint256) public listingOf;
+    function setPurchase(uint256 pid,uint256 lid,address b,uint256 tx_) external { listingOf[pid]=lid; buyerOf[pid]=b; txOf[pid]=tx_; }
+    function purchases(uint256 i) external view returns (uint256,address,uint256,bool,uint256) { return (listingOf[i],buyerOf[i],txOf[i],false,0); }
+    function listings(uint256 i) external view returns (address,uint256,uint8,uint8,uint8,uint256,bool,bool,uint256,string memory) {
+        L storage l = ls[i]; return (l.seller,l.price,1,0,0,0,false,l.active,l.stock,"");
     }
 }
 contract RKyc {

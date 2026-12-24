@@ -1,0 +1,91 @@
+import { EVM } from '@ethereumjs/evm'; import { Common, Chain, Hardfork } from '@ethereumjs/common'; import { DefaultStateManager } from '@ethereumjs/statemanager';
+import { hexToBytes, bytesToHex, Address } from '@ethereumjs/util'; import { ethers } from 'ethers'; import fs from 'node:fs'; import solc from 'solc';
+const src = { 'V7.sol': { content: fs.readFileSync('../contracts/ClubberMarketplaceV7.sol','utf8') }, 'M.sol': { content: fs.readFileSync('./Mocks6.sol','utf8') } };
+const o = JSON.parse(solc.compile(JSON.stringify({ language:'Solidity', sources: src, settings:{ optimizer:{enabled:true,runs:1}, evmVersion:'shanghai', outputSelection:{'*':{'*':['abi','evm.bytecode.object','evm.deployedBytecode.object']}} } })));
+(o.errors||[]).filter(e=>e.severity==='error').forEach(e=>console.log(e.formattedMessage));
+const K = {}; for (const [f,cs] of Object.entries(o.contracts)) for (const [n,c] of Object.entries(cs)) K[n] = { abi:c.abi, bytecode:'0x'+c.evm.bytecode.object };
+console.log('ClubberMarketplaceV7 bytes:', o.contracts['V7.sol'].ClubberMarketplaceV7.evm.deployedBytecode.object.length/2, '(limite 24576)');
+const I = n => new ethers.Interface(K[n].abi);
+const evm = await EVM.create({ common: new Common({ chain: Chain.Mainnet, hardfork: Hardfork.Shanghai }), stateManager: new DefaultStateManager() });
+const A = n => new Address(hexToBytes('0x'+n.toString(16).padStart(40,'0'))); const S = a => a.toString();
+const [U,SELL,BUY,BUY2] = [1,2,3,4].map(A); let T = 1_800_000_000n;
+const blk = () => ({ header:{ timestamp:T, number:1n, gasLimit:30_000_000n, baseFeePerGas:0n, difficulty:0n, prevRandao:new Uint8Array(32), coinbase:A(0), cliqueSigner:()=>A(0), getBlobGasPrice:()=>0n }});
+const dep = async (n,a=[]) => { const r = await evm.runCall({ data: hexToBytes(K[n].bytecode + (a.length?I(n).encodeDeploy(a).slice(2):'')), gasLimit: 12_000_000n, caller: U, block: blk() }); if (r.execResult.exceptionError) throw new Error('deploy '+n+': '+r.execResult.exceptionError.error); return r.createdAddress; };
+const call = async (n,to,c,f,a=[]) => { const r = await evm.runCall({ to, caller:c, data: hexToBytes(I(n).encodeFunctionData(f,a)), gasLimit:12_000_000n, block: blk() });
+  if (r.execResult.exceptionError) { let w='?'; try { w = ethers.AbiCoder.defaultAbiCoder().decode(['string'],'0x'+bytesToHex(r.execResult.returnValue).slice(10))[0]; } catch {} return { revert:true, why:w }; }
+  return { ok:true, ret: r.execResult.returnValue.length ? I(n).decodeFunctionResult(f, bytesToHex(r.execResult.returnValue)) : [] }; };
+let p=0,f=0; const t=(n,c)=>{c?p++:f++; console.log(c?'OK   ':'FALLA', n)};
+const E18 = 10n**18n, SCALE = 10n**6n;
+const jag = await dep('MJag'), kyc = await dep('MKyc'), ref = await dep('MRef'), price = await dep('MPrice'), hold = await dep('MHold');
+const esc = await dep('MEscrow',[S(jag),S(ref)]);
+const mk = await dep('ClubberMarketplaceV7',[S(esc),S(kyc),S(jag),S(ref),S(hold),S(price),SCALE]);
+const rate = (copPerJag) => BigInt(Math.round(copPerJag*100)) * SCALE;           // centavos por JAG × escala
+const esperado = (cents, r) => (cents*SCALE*E18 + r - 1n) / r;
+await call('MPrice',price,U,'set',[rate(147.15)]);
+await call('MJag',jag,U,'mint',[S(BUY), 10_000n*E18]); await call('MJag',jag,U,'mint',[S(BUY2), 10_000n*E18]);
+await call('MJag',jag,BUY,'approve',[S(mk), 10_000n*E18]); await call('MJag',jag,BUY2,'approve',[S(mk), 10_000n*E18]);
+const PESOS20K = 2_000_000n; // $20.000 COP en centavos
+const crear = (c=PESOS20K, n=1) => call('ClubberMarketplaceV7',mk,SELL,'createListing',[c,1,0,0,0,false,n,'ipfs://x']);
+t('cantidad 0 rechazada (M14)', (await crear(PESOS20K,0)).why==='M14');
+t('cantidad sobre el tope rechazada (M14)', (await crear(PESOS20K,10001)).why==='M14');
+t('precio 0 rechazado (M1)', (await crear(0n)).why==='M1');
+t('crear anuncio en pesos', (await crear()).ok && (await call('ClubberMarketplaceV7',mk,U,'listingCount')).ret[0]===1n);
+const q = (await call('ClubberMarketplaceV7',mk,U,'quote',[0])).ret[0];
+t(`quote = $20.000 / 147,15 = ${ethers.formatEther(q)} JAG`, q === esperado(PESOS20K, rate(147.15)));
+t('tope del comprador por debajo del precio rechazado (M12)', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[0,300,604800,q-1n])).why==='M12');
+const b0 = (await call('MJag',jag,U,'balanceOf',[S(BUY)])).ret[0];
+t('compra con tope exacto', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[0,300,604800,q])).ok);
+const b1 = (await call('MJag',jag,U,'balanceOf',[S(BUY)])).ret[0];
+const feeArb = q*300n/10000n, refc = q/100n;
+t('se cobró precio + arbitraje + referidos, ni un wei más', b0-b1 === q+feeArb+refc);
+t('el Escrow recibió exactamente el precio calculado al comprar', (await call('MEscrow',esc,U,'lastAmount')).ret[0] === q);
+t('el marketplace no retiene JAG', (await call('MJag',jag,U,'balanceOf',[S(mk)])).ret[0] === 0n);
+t('la compra guarda el precio cobrado', (await call('ClubberMarketplaceV7',mk,U,'purchases',[0])).ret[4] === q);
+t('setTerms recibió el arbitraje proporcional', (await call('MHold',hold,U,'lastArb')).ret[0] === feeArb);
+t('segunda compra del mismo anuncio rechazada (M6)', (await call('ClubberMarketplaceV7',mk,BUY2,'purchase',[0,300,604800,q*2n])).why==='M6');
+// el precio sigue a la tasa AL COMPRAR: JAG sube 10 % en pesos, el mismo anuncio cuesta ~9 % menos JAG
+await crear(); await crear(); await crear();
+await call('MPrice',price,U,'set',[rate(147.15*1.10)]);
+const q2 = (await call('ClubberMarketplaceV7',mk,U,'quote',[1])).ret[0];
+t('si JAG sube 10 % frente al peso, el mismo anuncio cuesta menos JAG', q2 < q && q2 === esperado(PESOS20K, rate(147.15*1.10)));
+t('compra con la tasa nueva cobra el precio nuevo', (await call('ClubberMarketplaceV7',mk,BUY2,'purchase',[1,300,604800,q2])).ok && (await call('MEscrow',esc,U,'lastAmount')).ret[0] === q2);
+// banda del ancla: salto de +50 % se rechaza
+await call('MPrice',price,U,'set',[rate(147.15*1.50)]);
+t('salto de tasa fuera de la banda del 20 % rechazado (M11)', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[2,300,604800,10n**30n])).why==='M11');
+// pasado un dia, el ancla puede renovarse con una tasa dentro de la banda de la anterior (la primera compra anclo 147,15)
+await call('MPrice',price,U,'set',[rate(147.15*1.19)]);
+t('dentro de la banda (+19 %) se acepta', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[2,300,604800,10n**30n])).ok);
+T += 86401n; await call('MPrice',price,U,'set',[rate(147.15*1.35)]);
+t('tras un dia sin renovar, +35 % sigue rechazado (la banda es del ancla, no se desliza)', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[3,300,604800,10n**30n])).why==='M11');
+await call('MPrice',price,U,'set',[rate(147.15*1.37)]);
+t('tras 1 dia fuera de banda, cualquiera puede re-anclar', (await call('ClubberMarketplaceV7',mk,BUY2,'reanchor')).ok);
+t('re-anclar de nuevo de inmediato rechazado (M13)', (await call('ClubberMarketplaceV7',mk,BUY2,'reanchor')).why==='M13');
+t('con el ancla nueva la compra a +37 % se acepta', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[3,300,604800,10n**30n])).ok);
+await call('MPrice',price,U,'set',[0n]);
+t('tasa cero rechazada (M10)', (await call('ClubberMarketplaceV7',mk,U,'quote',[0])).why==='M10');
+await call('MPrice',price,U,'set',[rate(147.15)]);
+await crear(); await call('MKyc',kyc,U,'setDeny',[true]);
+t('comprador sin KYC rechazado (M2)', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[4,300,604800,10n**30n])).why==='M2');
+await call('MKyc',kyc,U,'setDeny',[false]);
+t('solo el vendedor cancela su anuncio (M5)', (await call('ClubberMarketplaceV7',mk,BUY,'cancelListing',[4])).why==='M5' && (await call('ClubberMarketplaceV7',mk,SELL,'cancelListing',[4])).ok);
+t('claimItem antes de confirmar rechazado (MD)', (await call('ClubberMarketplaceV7',mk,BUY,'claimItem',[0])).why==='MD');
+await call('MEscrow',esc,U,'setStatus',[2]);
+t('claimItem tras confirmar entrega el ERC-1155', (await call('ClubberMarketplaceV7',mk,BUY,'claimItem',[0])).ok && (await call('ClubberMarketplaceV7',mk,U,'balanceOf',[0,S(BUY)])).ret[0]===1n);
+// ---- cantidad (stock) ----
+await call('MPrice',price,U,'set',[rate(147.15*1.37)]); await call('MJag',jag,U,'mint',[S(BUY), 100_000n*E18]); await call('MJag',jag,BUY,'approve',[S(mk), 10n**30n]);
+const L3 = Number((await call('ClubberMarketplaceV7',mk,U,'listingCount')).ret[0]); await crear(PESOS20K,3); // un anuncio con 3 unidades
+const P0 = Number((await call('ClubberMarketplaceV7',mk,U,'purchaseCount')).ret[0]);
+const buy = (who,id) => call('ClubberMarketplaceV7',mk,who,'purchase',[id,300,604800,10n**30n]);
+t('1.ª unidad: el anuncio sigue activo con 2 en stock', (await buy(BUY,L3)).ok && (await call('ClubberMarketplaceV7',mk,U,'listings',[L3])).ret[7]===true && (await call('ClubberMarketplaceV7',mk,U,'listings',[L3])).ret[8]===2n);
+t('la misma persona puede comprar otra unidad', (await buy(BUY,L3)).ok);
+t('otro comprador toma la última y el anuncio se cierra', (await buy(BUY2,L3)).ok && (await call('ClubberMarketplaceV7',mk,U,'listings',[L3])).ret[7]===false && (await call('ClubberMarketplaceV7',mk,U,'listings',[L3])).ret[8]===0n);
+t('sin stock no se puede comprar (M6)', (await buy(BUY,L3)).why==='M6');
+t('cada compra tiene su propio registro y Escrow', (await call('ClubberMarketplaceV7',mk,U,'purchaseCount')).ret[0]===BigInt(P0+3) && (await call('ClubberMarketplaceV7',mk,U,'purchases',[P0+1])).ret[0]===BigInt(L3) && (await call('ClubberMarketplaceV7',mk,U,'purchases',[P0+2])).ret[1]===S(BUY2));
+t('el comprador confirma cada compra por separado; otro no puede (MA)', (await call('ClubberMarketplaceV7',mk,BUY2,'confirmReceipt',[P0])).why==='MA' && (await call('ClubberMarketplaceV7',mk,BUY,'confirmReceipt',[P0])).ok);
+await call('MEscrow',esc,U,'setStatus',[2]);
+t('cada unidad comprada se reclama como su propio ítem', (await call('ClubberMarketplaceV7',mk,BUY,'claimItem',[P0+1])).ok && (await call('ClubberMarketplaceV7',mk,U,'balanceOf',[P0+1,S(BUY)])).ret[0]===1n && (await call('ClubberMarketplaceV7',mk,U,'balanceOf',[P0,S(BUY)])).ret[0]===0n);
+t('el ítem de otra persona no se reclama (MA)', (await call('ClubberMarketplaceV7',mk,BUY,'claimItem',[P0+2])).why==='MA');
+const L4 = Number((await call('ClubberMarketplaceV7',mk,U,'listingCount')).ret[0]); await crear(PESOS20K,5); await buy(BUY,L4);
+t('cancelar con stock restante cierra el anuncio y la compra ya hecha sigue viva', (await call('ClubberMarketplaceV7',mk,SELL,'cancelListing',[L4])).ok && (await buy(BUY2,L4)).why==='M6' && (await call('ClubberMarketplaceV7',mk,BUY,'confirmReceipt',[P0+3])).ok);
+t('uri de una compra devuelve los metadatos del anuncio', (await call('ClubberMarketplaceV7',mk,U,'uri',[P0])).ret[0]==='ipfs://x');
+console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);

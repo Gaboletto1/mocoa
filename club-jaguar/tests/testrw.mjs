@@ -67,7 +67,7 @@ await call('RPrice',pr,OWN,'set',[100n]); // $1 COP por JAG -> 50.000 JAG, sobre
 t('si el JAG se desplomara, el tope de 1.000 JAG frena el pago (R4)', (await call('FirstListingReward',rw,CAR,'claim',[6])).why==='R4');
 // ---- premio por primera venta ----
 await call('PTok',tok,RES,'approve',[S(rw), 100_000n*E18]); await call('RPrice',pr,OWN,'set',[14716n]);
-const S2 = async (ln,buyer,tx) => call('RMarket',mk,OWN,'setPurchase',[ln,S(buyer),tx]);
+const S2 = async (ln,buyer,tx) => call('RMarket',mk,OWN,'setPurchase',[ln,ln,S(buyer),tx]);
 const V = async (ln,who) => (await call('FirstListingReward',rw,OWN,'puedeReclamarVenta',[ln,S(who)])).ret[0];
 const CS = (ln,who) => call('FirstListingReward',rw,who,'claimSale',[ln]);
 const bal = async a => (await call('PTok',tok,OWN,'balanceOf',[S(a)])).ret[0];
@@ -101,4 +101,11 @@ t('comprador sin cédula registrada no cuenta (V7)', (await CS(8,DAN)).why==='V7
 await S2(8,BOB,12n);
 t('venta pagada directo (sin derecho de retracto) cuenta', (await CS(8,DAN)).ok);
 await call('RMarket',mk,OWN,'add',[S(DAN),50_000n]); await S2(9,BOB,13n);
+// compras distintas de un mismo anuncio: el id de compra no es el id del anuncio
+await call('RKyc',kyc,OWN,'set',[S(A(10)),true]); await call('FirstListingReward',rw,OWN,'registrar',[S(A(10)),H('1010')]); await call('FirstListingReward',rw,OWN,'registrar',[S(A(11)),H('1111')]);
+await call('RMarket',mk,OWN,'add',[S(A(10)),1_200_000n]); // anuncio 10 con varias unidades vendidas
+await call('RMarket',mk,OWN,'setPurchase',[20,10,S(BOB),30n]); await call('RMarket',mk,OWN,'setPurchase',[21,10,S(BOB),31n]);
+for (const x of [30n,31n]) { await call('REscrow',es,OWN,'set',[x,2]); await call('RRetract',rt,OWN,'set',[x,'0x'+'00'.repeat(32),false,1]); }
+t('con compras de un mismo anuncio, la 1.ª compra cobra el premio (id de compra ≠ id de anuncio)', (await call('FirstListingReward',rw,A(10),'claimSale',[20])).ok);
+t('la 2.ª compra del mismo anuncio no paga otra vez (V6)', (await call('FirstListingReward',rw,A(10),'claimSale',[21])).why==='V6');
 console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);
