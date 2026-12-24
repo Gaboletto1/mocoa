@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// @title RetractWarranty V2
+/// @title RetractWarranty V3
+/// @dev V3 = V2 + (1) la garantia se reclama con el precio ya liquidado, no solo en fase Closed: cubre lo que nunca se retiene
+///      (servicios, perecederos, a la medida, digitales, suscripciones); (2) startWindows solo tras la confirmacion y una sola vez:
+///      antes, cualquiera podia arrancar el plazo de retracto antes de la entrega y alargar la garantia llamandola otra vez.
 /// @dev V2 = V1 + retracto de servicios (solo antes de que el vendedor marque entregado; sin retencion despues)
 ///      + correccion: el vendedor no puede cobrar un pago retenido antes de que corran los plazos (retractDeadline 0).
 /// @notice Retracto (Art. 47 Ley 1480/2011) y garantia legal (Art. 8) sobre las
@@ -70,6 +73,7 @@ mapping(uint256 => address) public counterparty;
 mapping(uint256 => uint256) public counterDeadline;
     mapping(uint256 => bool)    public counterDeposited;
 mapping(uint256 => bytes32) public retractTerms;
+mapping(uint256 => bool)    public started;        // los plazos ya arrancaron (una sola vez)
 mapping(uint256 => bool)    public preRetracted;   // servicio: el comprador se retracto antes de la entrega
 event ServiceRetracted(uint256 indexed txId, address indexed buyer, bytes32 termsHash);
 mapping(uint256 => uint256) public disputeIdOf;
@@ -121,18 +125,30 @@ arbFeeBase: arbFee, phase: Phase.Retractable
     }
 
     /// @notice El nucleo consulta esto al confirmar: si hay algo que vigilar, retiene.
-function holdsFor(uint256 txId) external view returns (bool) {
+function holdsFor(uint256 txId) external view returns (bool) { return _holds(txId); }
+
+    function _holds(uint256 txId) internal view returns (bool) {
         Terms storage t = terms[txId];
-if (t.phase != Phase.Retractable) return false;
+        if (t.phase != Phase.Retractable) return false;
         if (preRetracted[txId]) return true;                       // servicio retractado antes de la entrega
         if (!t.retractAllowed) return false;
         return t.condition != Condition.NotApplicable;             // servicios: entregado = prestado, sin retencion
     }
 
+    /// @dev Precio liquidado: o el modulo ya cerro la compra, o se pago al vendedor sin que nada quedara retenido.
+    function _settled(uint256 txId) internal view returns (bool) {
+        Phase ph = terms[txId].phase;
+        if (ph == Phase.Closed) return true;
+        return ph == Phase.Retractable && _status(txId) == 2 && !_holds(txId);
+    }
+
     /// @notice Arranca los plazos. La llama el nucleo o cualquiera tras la confirmacion.
 function startWindows(uint256 txId) external notPaused {
         Terms storage t = terms[txId];
-require(t.phase == Phase.Retractable && t.retractDeadline == 0, "Q");
+require(t.phase == Phase.Retractable && !started[txId], "Q");
+        uint8 st = _status(txId);
+        require(st == 2 || st == 7, "SV8");                        // solo tras la confirmacion (Confirmed o Held)
+        started[txId] = true;
 if (t.retractAllowed) t.retractDeadline = block.timestamp + RETRACT_WINDOW;
 if (t.warrantyDeadline > 0) t.warrantyDeadline += block.timestamp;
     }
@@ -243,7 +259,8 @@ function claimWarranty(uint256 txId) external notPaused {
 Terms storage t = terms[txId];
 require(msg.sender == _buyer(txId),
 "o");
-        require(t.phase == Phase.Closed, "Q");
+        require(_settled(txId), "Q");
+require(started[txId], "SV7");                                     // los plazos arrancan con startWindows
 require(t.warrantyDeadline > 0 && block.timestamp <= t.warrantyDeadline, "w");
         uint256 fee = t.arbFeeBase;
         require(fee > 0, "P");
@@ -395,5 +412,5 @@ pendingAdmin = address(0);
     }
 
     function moduleName()    external pure returns (string memory) { return "RetractWarranty"; }
-    function moduleVersion() external pure returns (uint256)       { return 2; }
+    function moduleVersion() external pure returns (uint256)       { return 3; }
 }

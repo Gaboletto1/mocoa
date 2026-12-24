@@ -22,3 +22,9 @@ contract MEsc2 {
     function moduleRelease(address, uint256) external {}
     function moduleRefundArb(uint256) external {}
 }
+// Arbitraje minimo para claimWarranty/disputeReturn
+contract MArb2 {
+    uint256 public n;
+    function openDispute(uint256, address, address, uint256) external returns (uint256) { return ++n; }
+    function depositFee(uint256, uint256) external {}
+}

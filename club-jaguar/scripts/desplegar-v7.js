@@ -11,7 +11,7 @@ const A = (s) => ethers.getAddress(s.toLowerCase());
 const D = {
   CORE: A('0x5149e014810c38883B436F54507C5D839634ffA4'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), REF: A('0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E'),
-  HOLD: A((() => { try { return JSON.parse(fs.readFileSync('deployed-retracto.json', 'utf8')).RetractWarrantyV2; } catch { return '0xb1126AeadbB6dDefC77648f22d9788b4305df032'; } })()),
+  HOLD: A((() => { try { { const j = JSON.parse(fs.readFileSync('deployed-retracto.json', 'utf8')); return j.RetractWarranty || j.RetractWarrantyV2; } } catch { return '0xb6B2716347cb836C4E17225498a04caebd43c960'; } })()),
   PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'), // HOLD: V2 si ya se desplegó
 };
 const RATE_SCALE = 1n; // comprobado on-chain: getJAGPrice()[0] = 14716 = 147,16 COP en centavos (escala 1)
