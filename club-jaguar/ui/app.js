@@ -89,7 +89,8 @@ async function enviar(calls, A = ACC) {
   if (nuevo) { op.factory = initCode.slice(0, 42); op.factoryData = '0x' + initCode.slice(42); }
   const call = async (method, params) => { const r = await (await fetch(C.RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw new Error(r.error.message); return r.result; };
   const h = await call('eth_sendUserOperation', [op, C.ENTRYPOINT]);
-  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 3000)); const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
+  for (let i = 0; i < 36; i++) { await new Promise((r) => setTimeout(r, 5000)); // ≤12 consultas/min: el bundler público limita a 20/min por IP
+    const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
   throw new Error('La red tardó demasiado; revisa en unos minutos');
 }
 const accion = (txt, fn) => async () => { try { aviso(txt + '…'); await fn(); aviso('Listo.', 'ok'); await pintar(); } catch (e) { aviso(String(e.shortMessage || e.message || e), 'error'); } };

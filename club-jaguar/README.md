@@ -7,7 +7,10 @@ Desplegado en Polygon Mainnet (23-dic-2026, por Gabriel con `scripts/activar.js`
 - SupportNetworkRegistry: `0x658FAfC60ccF4574CeBEdec3EaFF56432d54b1E0`
 - RecoveryModule: `0x8c74C9cbe94623e994d4cDc2815119Baa4d0819E`
 
-Pendiente: `RELAY`, `RP_ID` y `RETRACTO_CID` en `ui/config.json`; publicar el relé; subir la interfaz a su dominio.
+Configuración de fase 0 (decidida por Claude, reversible):
+- `RELAY`: bundler público de Pimlico (`public.pimlico.io`), sin llave, 20 solicitudes/min por IP, apto para pruebas. Para producción: `relay/relay-worker.js` con llave propia y cambiar solo `RELAY`.
+- `RP_ID`: `gaboletto1.github.io` (la interfaz queda en `/mocoa/club-jaguar/ui/`). Cambiar de dominio después = recuperación social: los guardianes aprueban la passkey nueva.
+- `RETRACTO_CID`: CIDv1 calculado localmente de `ui/retracto.txt` (307 bytes). Aún NO está anclado (pin) en ninguna red IPFS.
 
 | Carpeta | Contenido | Estado |
 |---|---|---|
@@ -19,8 +22,8 @@ Pendiente: `RELAY`, `RP_ID` y `RETRACTO_CID` en `ui/config.json`; publicar el re
 | `tests/` | `test2.mjs`: registro + módulo (10 escenarios). Requiere `npm i solc ethers @ethereumjs/evm @ethereumjs/common @ethereumjs/statemanager @ethereumjs/util` | pasa |
 
 ## Para completar
-1. Poner `RELAY`, `RP_ID` y `RETRACTO_CID` en `ui/config.json`.
-2. Publicar el relé con `PIMLICO_API_KEY` como secreto y un KV `RL`.
+1. Anclar `ui/retracto.txt` en IPFS (el CID ya coincide).
+2. Publicar (merge a `main`) para que GitHub Pages sirva la interfaz.
 
 ## Supuestos sin verificar contra la cadena
 `PAYMASTER_DATA` = `0x`; `FEE_ARB_BPS` 300 y `ENTREGA_SEG` 7 días; getter `purchases(uint256)` con `buyer` primero; enum de categorías de Marketplace v5; `queueRecoveryModule`/`applyRecoveryModule` de SmartAccount según las notas del proyecto.
