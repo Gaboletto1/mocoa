@@ -1,0 +1,212 @@
+// Club Jaguar — interfaz mínima. Sin servidor: todo se firma en el dispositivo con la passkey.
+import { crearPasskey, firmar } from './passkey.js';
+const { ethers } = window;
+const $ = (id) => document.getElementById(id);
+let C, ACC = null, provider;
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } } };
+
+const ABI = {
+  jag: ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
+  kyc: ['function getLevel(address) view returns (uint8)'],
+  wm: ['function canClaim(address) view returns (bool)', 'function claimed(address) view returns (bool)', 'function welcome(address referrer)'],
+  fac: ['function createAccount(bytes,bytes32) returns (address)', 'function getAddress(bytes,bytes32) view returns (address)'],
+  acc: ['function execute(address,uint256,bytes)', 'function executeBatch(address[],uint256[],bytes[])', 'function recoveryModule() view returns (address)', 'function queueRecoveryModule(address)', 'function applyRecoveryModule()'],
+  reg: ['function setGuardians(address[],uint8)', 'function guardiansOf(address) view returns (address[],uint8)'],
+  rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
+  ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
+  mk: ['function createListing(uint256 priceJAG,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
+    'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds) returns (uint256)',
+    'function confirmReceipt(uint256)', 'function claimItem(uint256)', 'function acknowledgeWarning(uint256)',
+    'function listingCount() view returns (uint256)', 'function uri(uint256) view returns (string)',
+    'function purchases(uint256) view returns (address buyer)'],
+};
+const iface = Object.fromEntries(Object.entries(ABI).map(([k, v]) => [k, new ethers.Interface(v)]));
+
+// ── Lectura con respaldo entre RPCs ──
+async function rd(addr, k, m, args = []) {
+  let err;
+  for (const u of C.RPCS) { try { return await new ethers.Contract(addr, ABI[k], new ethers.JsonRpcProvider(u, 137, { staticNetwork: true }))[m](...args); } catch (e) { err = e; } }
+  throw err;
+}
+async function rpc(method, params) {
+  let err;
+  for (const u of C.RPCS) { try { return await new ethers.JsonRpcProvider(u, 137, { staticNetwork: true }).send(method, params); } catch (e) { err = e; } }
+  throw err;
+}
+const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { maximumFractionDigits: 3 });
+const aviso = (t, tipo = 'info') => { const n = $('aviso'); n.textContent = t; n.className = 'aviso ' + tipo; n.hidden = !t; };
+
+// ── Cuenta ──
+const pubBytes = (qx, qy) => ethers.AbiCoder.defaultAbiCoder().encode(['uint256', 'uint256'], [qx, qy]);
+const saltDe = (credId) => ethers.keccak256(ethers.toUtf8Bytes('mocoa:' + credId));
+async function direccion(p) { return rd(C.FACTORY, 'fac', 'getAddress(bytes,bytes32)', [pubBytes(BigInt(p.qx), BigInt(p.qy)), saltDe(p.credentialId)]); }
+
+async function crearCuenta() {
+  if (!C.FACTORY || !C.RP_ID) return aviso('Esta versión aún no está habilitada: falta publicar la Factory v3 y el dominio.', 'error');
+  try {
+    const r = await crearPasskey('Clubber', C.RP_ID);
+    const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString() };
+    p.address = await direccion(p); store.set('mocoa.cuenta', p); ACC = p; aviso('Cuenta creada en este dispositivo.', 'ok'); await pintar();
+  } catch (e) { aviso('No se pudo crear la cuenta: ' + (e.message || e), 'error'); }
+}
+
+// ── UserOp v0.7 ──
+const hex16 = (n) => ethers.toBeHex(n, 16).slice(2);
+async function enviar(calls, A = ACC) {
+  if (!A) throw new Error('Primero crea tu cuenta');
+  if (!C.RELAY) throw new Error('Falta configurar el relé');
+  const code = await rpc('eth_getCode', [A.address, 'latest']);
+  const nuevo = code === '0x';
+  // Recuperación social: se activa sola en cada cuenta (alta en la primera operación; aplicada cuando vence el retardo).
+  if (C.RECOVERY && C.NETWORK) {
+    const q = iface.acc.encodeFunctionData('queueRecoveryModule', [C.RECOVERY]), ap = iface.acc.encodeFunctionData('applyRecoveryModule');
+    if (nuevo) calls = [{ to: A.address, data: q }, ...calls];
+    else {
+      const m = await rd(A.address, 'acc', 'recoveryModule').catch(() => null);
+      if (m && m === ethers.ZeroAddress) {
+        const puede = await rpc('eth_call', [{ from: A.address, to: A.address, data: ap }, 'latest']).then(() => true, () => false);
+        if (puede) calls = [{ to: A.address, data: ap }, ...calls];
+      }
+    }
+  }
+  const nonce = await rd(C.ENTRYPOINT, 'ep', 'getNonce', [A.address, 0]);
+  const callData = calls.length === 1
+    ? iface.acc.encodeFunctionData('execute', [calls[0].to, 0, calls[0].data])
+    : iface.acc.encodeFunctionData('executeBatch', [calls.map((c) => c.to), calls.map(() => 0), calls.map((c) => c.data)]);
+  const prio0 = BigInt(await rpc('eth_maxPriorityFeePerGas', []).catch(() => '0x0'));
+  const prio = prio0 > 30_000_000_000n ? prio0 : 30_000_000_000n;
+  const maxFee = BigInt(await rpc('eth_gasPrice', [])) * 2n + prio;
+  const initCode = nuevo ? C.FACTORY + iface.fac.encodeFunctionData('createAccount', [pubBytes(BigInt(A.qx), BigInt(A.qy)), saltDe(A.credentialId)]).slice(2) : '0x';
+  const g = { call: 500000n, ver: 1200000n, pre: 150000n, pmVer: 600000n, pmPost: 200000n };
+  const pmAndData = C.PAYMASTER + hex16(g.pmVer) + hex16(g.pmPost) + C.PAYMASTER_DATA.slice(2);
+  const packed = [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData, '0x'];
+  const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
+  const signature = await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID);
+  const op = { sender: A.address, nonce: ethers.toBeHex(nonce), callData,
+    callGasLimit: ethers.toBeHex(g.call), verificationGasLimit: ethers.toBeHex(g.ver), preVerificationGas: ethers.toBeHex(g.pre),
+    maxFeePerGas: ethers.toBeHex(maxFee), maxPriorityFeePerGas: ethers.toBeHex(prio),
+    paymaster: C.PAYMASTER, paymasterVerificationGasLimit: ethers.toBeHex(g.pmVer), paymasterPostOpGasLimit: ethers.toBeHex(g.pmPost), paymasterData: C.PAYMASTER_DATA, signature };
+  if (nuevo) { op.factory = initCode.slice(0, 42); op.factoryData = '0x' + initCode.slice(42); }
+  const call = async (method, params) => { const r = await (await fetch(C.RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw new Error(r.error.message); return r.result; };
+  const h = await call('eth_sendUserOperation', [op, C.ENTRYPOINT]);
+  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 3000)); const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
+  throw new Error('La red tardó demasiado; revisa en unos minutos');
+}
+const accion = (txt, fn) => async () => { try { aviso(txt + '…'); await fn(); aviso('Listo.', 'ok'); await pintar(); } catch (e) { aviso(String(e.shortMessage || e.message || e), 'error'); } };
+
+// ── Acciones ──
+const pedirVerificacion = () => {
+  const m = encodeURIComponent(`Hola, quiero verificar mi cuenta del Club Jaguar.\nMi dirección: ${ACC.address}`);
+  window.open(`https://wa.me/${C.WHATSAPP}?text=${m}`, '_blank');
+};
+const reclamar = accion('Reclamando tu bienvenida', async () => {
+  const ref = new URLSearchParams(location.search).get('ref');
+  const r = ethers.isAddress(ref || '') ? ref : C.REF_DEFECTO;
+  await enviar([{ to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) }]);
+});
+const publicar = accion('Publicando', async () => {
+  const t = $('p-tipo').value.split(',').map(Number); // [categoría, condición]
+  const precio = ethers.parseUnits($('p-precio').value || '0', 18);
+  const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), precioJAG: $('p-precio').value };
+  if (!meta.titulo || precio <= 0n) throw new Error('Pon un título y un precio');
+  const uri = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
+  await enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [precio, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }]);
+});
+async function comprar(id, precio) {
+  const fee = (precio * BigInt(C.FEE_ARB_BPS)) / 10000n;
+  const tope = precio + fee + (precio * 6n) / 100n; // precio + arbitraje + cadena de referidos (máx. ~5%)
+  const manifestacion = C.RETRACTO_CID ? `ipfs://${C.RETRACTO_CID}` : null;
+  if (!confirm(`Vas a pagar hasta ${fmt(tope)} JAG (precio + arbitraje + referidos).` + (manifestacion ? '' : '\nAviso: el texto de retracto aún no está publicado.') + '\n¿Confirmas?')) return;
+  await accion('Comprando', async () => enviar([
+    { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.MARKET, tope]) },
+    { to: C.MARKET, data: iface.mk.encodeFunctionData('purchase', [id, C.FEE_ARB_BPS, C.ENTREGA_SEG]) }]))();
+}
+const confirmar = (id) => accion('Confirmando recibido', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('confirmReceipt', [id]) }]))();
+const reclamarItem = (id) => accion('Reclamando tu compra', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('claimItem', [id]) }]))();
+
+// ── Recuperación social ──
+const params = new URLSearchParams(location.search);
+const guardarGuardianes = accion('Guardando tus guardianes', async () => {
+  const gs = $('g-lista').value.split(/[\s,;]+/).filter(Boolean);
+  if (!gs.length || !gs.every((x) => ethers.isAddress(x))) throw new Error('Revisa las direcciones de tus guardianes');
+  await enviar([{ to: C.NETWORK, data: iface.reg.encodeFunctionData('setGuardians', [gs, Number($('g-umbral').value)]) }]);
+});
+const cancelarRecuperacion = accion('Cancelando la recuperación', () => enviar([{ to: C.RECOVERY, data: iface.rec.encodeFunctionData('cancel') }]));
+const claveNueva = (r) => pubBytes(BigInt(r.qx), BigInt(r.qy));
+const enlaceGuardianes = (r) => location.origin + location.pathname + '?aprobar=' + r.old + '&clave=' + claveNueva(r);
+async function iniciarRecuperacion() {
+  try {
+    const old = $('r-cuenta').value.trim();
+    if (!ethers.isAddress(old)) return aviso('Escribe la dirección de tu cuenta anterior', 'error');
+    const p = await crearPasskey('Clubber', C.RP_ID);
+    store.set('mocoa.recuperacion', { old, credentialId: p.credentialId, qx: p.qx.toString(), qy: p.qy.toString() });
+    await pintar();
+  } catch (e) { aviso('No se pudo iniciar: ' + (e.message || e), 'error'); }
+}
+async function pintarRecuperacion() {
+  const r = store.get('mocoa.recuperacion'); $('rec-paso').hidden = !r; if (!r) return;
+  $('r-enlace').value = enlaceGuardianes(r);
+  try {
+    const [st, g] = await Promise.all([rd(C.RECOVERY, 'rec', 'status', [r.old]), rd(C.NETWORK, 'reg', 'guardiansOf', [r.old])]);
+    const c = await rd(C.RECOVERY, 'rec', 'cands', [r.old, ethers.keccak256(claveNueva(r))]).catch(() => null);
+    const n = c ? Number(c.count) : 0, ready = Number(st.readyAt), listo = ready && st.keyHash === ethers.keccak256(claveNueva(r));
+    $('r-estado').textContent = listo ? (Date.now() / 1000 >= ready ? 'Aprobada. Ya puedes completar la recuperación.' : 'Aprobada. Falta esperar hasta ' + new Date(ready * 1000).toLocaleString('es-CO') + ' (protección de 48 horas).')
+      : `Aprobaciones: ${n} de ${g[1]}. Envía el enlace a tus guardianes.`;
+    $('b-completar').hidden = !(listo && Date.now() / 1000 >= ready);
+  } catch { $('r-estado').textContent = 'No se pudo leer el estado.'; }
+}
+const completarRecuperacion = accion('Completando la recuperación', async () => {
+  const r = store.get('mocoa.recuperacion'); const nuevaClave = { credentialId: r.credentialId, qx: r.qx, qy: r.qy };
+  const ayuda = { ...nuevaClave, address: await direccion(nuevaClave) }; // cuenta auxiliar con la passkey nueva: solo paga el gas del paso final
+  await enviar([{ to: C.RECOVERY, data: iface.rec.encodeFunctionData('execute', [r.old]) }], ayuda);
+  ACC = { ...nuevaClave, address: r.old }; store.set('mocoa.cuenta', ACC); store.set('mocoa.recuperacion', null);
+});
+const aprobarRecuperacion = accion('Aprobando', () => enviar([{ to: C.RECOVERY, data: iface.rec.encodeFunctionData('approve', [params.get('aprobar'), params.get('clave')]) }]));
+async function pintarAlertas() {
+  $('g-aprobar').hidden = !(ACC && ethers.isAddress(params.get('aprobar') || '') && /^0x[0-9a-fA-F]{128}$/.test(params.get('clave') || ''));
+  if (!$('g-aprobar').hidden) $('g-quien').textContent = params.get('aprobar');
+  $('alerta').hidden = true;
+  if (ACC && C.RECOVERY) { try { const st = await rd(C.RECOVERY, 'rec', 'status', [ACC.address]); if (Number(st.readyAt) > 0) $('alerta').hidden = false; } catch { /* sin lectura */ } }
+}
+
+// ── Pantalla ──
+const leerMeta = (u) => { try { return JSON.parse(decodeURIComponent(escape(atob(u.split(',')[1])))); } catch { return {}; } };
+async function mercado() {
+  const cont = $('lista'); cont.textContent = 'Cargando…';
+  const n = Number(await rd(C.MARKET, 'mk', 'listingCount'));
+  cont.textContent = ''; let hay = 0;
+  for (let id = n - 1; id >= 0 && hay < 30; id--) {
+    const [u, b] = await Promise.all([rd(C.MARKET, 'mk', 'uri', [id]), rd(C.MARKET, 'mk', 'purchases', [id]).catch(() => ethers.ZeroAddress)]);
+    const m = leerMeta(u), mio = ACC && String(b).toLowerCase() === ACC.address.toLowerCase();
+    if (b !== ethers.ZeroAddress && !mio) continue;
+    hay++;
+    const d = document.createElement('div'); d.className = 'card';
+    const h = document.createElement('b'); h.textContent = m.titulo || `Publicación ${id}`;
+    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + (m.precioJAG ? ` · ${m.precioJAG} JAG` : '');
+    d.append(h, p);
+    const btn = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
+    if (ACC) { if (b === ethers.ZeroAddress) btn('Comprar', () => comprar(id, ethers.parseUnits(m.precioJAG || '0', 18))); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
+    cont.append(d);
+  }
+  if (!hay) cont.textContent = 'Aún no hay publicaciones.';
+}
+async function pintar() {
+  $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
+  if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
+  await pintarAlertas();
+  $('dir').textContent = ACC.address;
+  try {
+    const [bal, nivel, ya] = await Promise.all([rd(C.JAG, 'jag', 'balanceOf', [ACC.address]), rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [ACC.address]), rd(C.WELCOME, 'wm', 'claimed', [ACC.address])]);
+    $('saldo').textContent = fmt(bal) + ' JAG';
+    $('paso').textContent = ya ? '' : Number(nivel) < 1 ? 'Primero verifica tu identidad para recibir tu JAG de bienvenida.' : 'Ya puedes reclamar tu JAG de bienvenida.';
+    $('b-verificar').hidden = ya || Number(nivel) >= 1; $('b-reclamar').hidden = ya || Number(nivel) < 1;
+    $('vender').hidden = Number(nivel) < 1;
+  } catch { $('saldo').textContent = '—'; }
+  mercado().catch(() => { $('lista').textContent = 'No se pudo leer el mercado.'; });
+}
+(async () => {
+  C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
+  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar;
+  $('retracto').textContent = C.RETRACTO_TEXTO;
+  await pintar();
+})();

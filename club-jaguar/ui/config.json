@@ -1,0 +1,20 @@
+{
+  "RPCS": ["https://polygon.llamarpc.com", "https://polygon-bor-rpc.publicnode.com", "https://1rpc.io/matic"],
+  "RELAY": "",
+  "RP_ID": "",
+  "FACTORY": "",
+  "NETWORK": "",
+  "RECOVERY": "",
+  "ENTRYPOINT": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+  "PAYMASTER": "0xcf747C5F1A593808D767CEC4345eFC5Eba99c118",
+  "PAYMASTER_DATA": "0x",
+  "JAG": "0x3f216063e9EF667583fb4eA8A9677d6e532ebB94",
+  "WELCOME": "0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4",
+  "MARKET": "0xa87BA25e322D64A3889abA15Feb26e7861716939",
+  "REF_DEFECTO": "0xec6d6A90733A07E5e8c537380ACB328319Db8563",
+  "WHATSAPP": "573227617887",
+  "FEE_ARB_BPS": 300,
+  "ENTREGA_SEG": 604800,
+  "RETRACTO_CID": "",
+  "RETRACTO_TEXTO": "Ejerzo el derecho de retracto previsto en el artículo 47 de la Ley 1480 de 2011 sobre el precio del bien. Reconozco que la comisión del protocolo corresponde a un servicio de intermediación y ejecución automatizada del pago efectivamente prestado, y que asumo los costos de transporte de la devolución."
+}
