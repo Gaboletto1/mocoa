@@ -1,6 +1,13 @@
 # Club Jaguar — interfaz mínima, passkey (WebAuthn) y recuperación social
 
-Rama `club-jaguar-v3`. Nada de esto está desplegado. Sitio vivo (`main`) sin tocar.
+Rama `club-jaguar-v3`. Sitio vivo (`main`) sin tocar.
+
+Desplegado en Polygon Mainnet (23-dic-2026, por Gabriel con `scripts/activar.js`; direcciones tomadas de su salida, checksum válido, sin verificar en Polygonscan):
+- AccountFactory v3 (WebAuthn): `0x5Acd2Cfe3Cc704c86251867693d1e6178d1232Df`
+- SupportNetworkRegistry: `0x658FAfC60ccF4574CeBEdec3EaFF56432d54b1E0`
+- RecoveryModule: `0x8c74C9cbe94623e994d4cDc2815119Baa4d0819E`
+
+Pendiente: `RELAY`, `RP_ID` y `RETRACTO_CID` en `ui/config.json`; publicar el relé; subir la interfaz a su dominio.
 
 | Carpeta | Contenido | Estado |
 |---|---|---|
@@ -11,10 +18,9 @@ Rama `club-jaguar-v3`. Nada de esto está desplegado. Sitio vivo (`main`) sin to
 | `ui/` | app sin servidor: cuenta con passkey, bienvenida, publicar, comprar, confirmar, recuperación | probada en Chromium con RPC simulado |
 | `tests/` | `test2.mjs`: registro + módulo (10 escenarios). Requiere `npm i solc ethers @ethereumjs/evm @ethereumjs/common @ethereumjs/statemanager @ethereumjs/util` | pasa |
 
-## Para activar
-1. `cd ~/mocoa-deploy/AccountAbstraction && node activar.js` (simulación) y luego `node activar.js --ejecutar`.
-2. Pegar `FACTORY`, `NETWORK`, `RECOVERY` (salen en `config-ui.json`) y `RELAY`, `RP_ID`, `RETRACTO_CID` en `ui/config.json`.
-3. Publicar el relé con `PIMLICO_API_KEY` como secreto y un KV `RL`.
+## Para completar
+1. Poner `RELAY`, `RP_ID` y `RETRACTO_CID` en `ui/config.json`.
+2. Publicar el relé con `PIMLICO_API_KEY` como secreto y un KV `RL`.
 
 ## Supuestos sin verificar contra la cadena
 `PAYMASTER_DATA` = `0x`; `FEE_ARB_BPS` 300 y `ENTREGA_SEG` 7 días; getter `purchases(uint256)` con `buyer` primero; enum de categorías de Marketplace v5; `queueRecoveryModule`/`applyRecoveryModule` de SmartAccount según las notas del proyecto.
