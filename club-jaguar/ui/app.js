@@ -16,7 +16,7 @@ const ABI = {
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
-  mk: ['function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
+  mk: ['function cancelListing(uint256)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
     'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,bool sold,string metadataURI)',
@@ -278,7 +278,8 @@ async function mercado() {
     const p = document.createElement('p'); p.textContent = (m.descripcion || '') + ' · ' + precio;
     d.append(h, p);
     const btn = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
-    if (ACC) { if (libre) btn('Comprar', () => comprar(id)); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
+    const esMio = ACC && String(l.seller).toLowerCase() === ACC.address.toLowerCase();
+    if (ACC) { if (libre && esMio) btn('Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.')) accion('Eliminando tu anuncio', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('cancelListing', [id]) }]))(); }); else if (libre) btn('Comprar', () => comprar(id)); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
     cont.append(d);
   }
   if (!hay) cont.textContent = 'Aún no hay publicaciones.';
