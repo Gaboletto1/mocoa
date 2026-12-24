@@ -16,7 +16,7 @@ const ABI = {
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
-  mk: ['function cancelListing(uint256)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
+  mk: ['function updateListing(uint256 listingId,uint256 priceCOPCents,uint256 stock,string metadataURI,bool active)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
     'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,uint256 stock,string metadataURI)',
@@ -294,17 +294,30 @@ async function mercado() {
       }
     }
   }
-  // Anuncios con unidades disponibles
+  // Anuncios: los activos con unidades para todos; los míos pausados, también para mí
+  const uriDe = (m) => 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(m))));
+  const guardar = (id, l, o, msg) => accion(msg, () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('updateListing', [id, o.precio ?? l.priceCOPCents, o.stock ?? l.stock, o.uri ?? l.metadataURI, o.activo ?? l.active]) }]))();
   for (let id = nl - 1; id >= 0 && id >= nl - 60; id--) {
     const l = await rd(C.MARKET, 'mk', 'listings', [id]);
-    if (!l.active || l.stock === 0n) continue;
+    const mio = mismo(l.seller), disponible = l.active && l.stock > 0n, pausado = !l.active && l.stock > 0n;
+    if (!disponible && !(mio && pausado)) continue;
     const m = leerMeta(l.metadataURI);
     let precio = cop(Number(l.priceCOPCents) / 100) + ' COP';
-    try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ }
-    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : ''));
+    if (disponible) { try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ } }
+    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
     if (ACC) {
-      if (mismo(l.seller)) boton(d, 'Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) accion('Eliminando tu anuncio', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('cancelListing', [id]) }]))(); });
-      else boton(d, 'Comprar', () => comprar(id));
+      if (mio) {
+        boton(d, 'Editar', () => {
+          const p = prompt('Precio en pesos (COP):', String(Number(l.priceCOPCents) / 100)); if (p === null) return;
+          const q = prompt('Cantidad disponible:', String(l.stock)); if (q === null) return;
+          const desc = prompt('Descripción:', m.descripcion || ''); if (desc === null) return;
+          const pesos = Math.round(Number(p)), cant = Math.round(Number(q));
+          if (!(pesos > 0) || !(cant >= 0 && cant <= 10000)) { aviso('Precio o cantidad no válidos.', 'error'); return; }
+          guardar(id, l, { precio: BigInt(pesos) * 100n, stock: BigInt(cant), uri: uriDe({ ...m, descripcion: desc.trim() }), activo: cant > 0 && l.active }, 'Guardando los cambios');
+        });
+        boton(d, pausado ? 'Reanudar' : 'Pausar', () => guardar(id, l, { activo: pausado }, pausado ? 'Reanudando tu anuncio' : 'Pausando tu anuncio'));
+        boton(d, 'Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) guardar(id, l, { stock: 0n, activo: false }, 'Eliminando tu anuncio'); });
+      } else boton(d, 'Comprar', () => comprar(id));
     }
     cont.append(d); hay++;
   }

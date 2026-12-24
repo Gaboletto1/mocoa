@@ -88,4 +88,18 @@ t('el ítem de otra persona no se reclama (MA)', (await call('ClubberMarketplace
 const L4 = Number((await call('ClubberMarketplaceV7',mk,U,'listingCount')).ret[0]); await crear(PESOS20K,5); await buy(BUY,L4);
 t('cancelar con stock restante cierra el anuncio y la compra ya hecha sigue viva', (await call('ClubberMarketplaceV7',mk,SELL,'cancelListing',[L4])).ok && (await buy(BUY2,L4)).why==='M6' && (await call('ClubberMarketplaceV7',mk,BUY,'confirmReceipt',[P0+3])).ok);
 t('uri de una compra devuelve los metadatos del anuncio', (await call('ClubberMarketplaceV7',mk,U,'uri',[P0])).ret[0]==='ipfs://x');
+// ---- editar / pausar / reponer ----
+const L5 = Number((await call('ClubberMarketplaceV7',mk,U,'listingCount')).ret[0]); await crear(PESOS20K,2);
+const upd = (who,id,price,stock,uri,act) => call('ClubberMarketplaceV7',mk,who,'updateListing',[id,price,stock,uri,act]);
+t('solo el vendedor edita (M5)', (await upd(BUY,L5,PESOS20K,2,'ipfs://x',true)).why==='M5');
+t('precio 0 rechazado al editar (M1)', (await upd(SELL,L5,0n,2,'ipfs://x',true)).why==='M1');
+t('cantidad sobre el tope rechazada al editar (M14)', (await upd(SELL,L5,PESOS20K,10001,'ipfs://x',true)).why==='M14');
+t('activo con 0 unidades rechazado (M15)', (await upd(SELL,L5,PESOS20K,0,'ipfs://x',true)).why==='M15');
+const qa = (await call('ClubberMarketplaceV7',mk,U,'quote',[L5])).ret[0];
+t('editar el precio cambia lo que se cobra', (await upd(SELL,L5,PESOS20K*2n,2,'ipfs://nuevo',true)).ok && (await call('ClubberMarketplaceV7',mk,U,'quote',[L5])).ret[0] > qa*19n/10n);
+t('el tope del comprador lo protege de un precio editado (M12)', (await call('ClubberMarketplaceV7',mk,BUY,'purchase',[L5,300,604800,qa])).why==='M12');
+t('pausar impide comprar (M6)', (await upd(SELL,L5,PESOS20K,2,'ipfs://nuevo',false)).ok && (await buy(BUY,L5)).why==='M6');
+t('reanudar permite comprar de nuevo', (await upd(SELL,L5,PESOS20K,2,'ipfs://nuevo',true)).ok && (await buy(BUY,L5)).ok);
+t('un anuncio agotado se repone y vuelve a venderse', (await buy(BUY2,L5)).ok && (await buy(BUY,L5)).why==='M6' && (await upd(SELL,L5,PESOS20K,5,'ipfs://nuevo',true)).ok && (await buy(BUY,L5)).ok && (await call('ClubberMarketplaceV7',mk,U,'listings',[L5])).ret[8]===4n);
+t('los metadatos editados se ven en el anuncio', (await call('ClubberMarketplaceV7',mk,U,'listings',[L5])).ret[9]==='ipfs://nuevo');
 console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);

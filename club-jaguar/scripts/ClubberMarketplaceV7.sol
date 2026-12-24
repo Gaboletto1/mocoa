@@ -80,6 +80,7 @@ contract ClubberMarketplaceV7 {
 
     event ListingCreated(uint256 indexed listingId, address indexed seller, uint256 priceCOPCents, Category category, uint8 condition, uint256 stock);
     event ListingCancelled(uint256 indexed listingId);
+    event ListingUpdated(uint256 indexed listingId, uint256 priceCOPCents, uint256 stock, bool active);
     event WarningAcknowledged(address indexed user, uint256 indexed listingId);
     event PurchaseCreated(uint256 indexed purchaseId, uint256 indexed listingId, address indexed buyer, uint256 escrowTxId, uint256 priceJAG);
     event ItemClaimed(uint256 indexed purchaseId, address indexed to);
@@ -142,6 +143,19 @@ contract ClubberMarketplaceV7 {
         require(l.active, "M6");
         l.active = false; // cierra las unidades que queden; las ya compradas siguen su curso
         emit ListingCancelled(listingId);
+    }
+
+    /// @notice El vendedor edita su anuncio: precio, cantidad (reponer o reducir), metadatos, y lo pausa o reanuda.
+    ///         Las condiciones legales (categoría, condición, garantía) no cambian. Las compras ya hechas no se tocan:
+    ///         el comprador siempre fija su tope (maxPriceJAG), así que un cambio de precio no lo puede perjudicar.
+    function updateListing(uint256 listingId, uint256 priceCOPCents, uint256 stock, string calldata metadataURI, bool active) external {
+        Listing storage l = listings[listingId];
+        require(msg.sender == l.seller, "M5");
+        require(priceCOPCents > 0, "M1");
+        require(stock <= 10000, "M14");
+        require(!active || stock > 0, "M15");
+        l.priceCOPCents = priceCOPCents; l.stock = stock; l.metadataURI = metadataURI; l.active = active;
+        emit ListingUpdated(listingId, priceCOPCents, stock, active);
     }
 
     function acknowledgeWarning(uint256 listingId) external {
