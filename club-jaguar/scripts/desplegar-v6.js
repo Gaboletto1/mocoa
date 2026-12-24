@@ -39,16 +39,25 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 
   if (!process.env.PRIVATE_KEY) fallo('Falta PRIVATE_KEY en .env');
   const w = new ethers.Wallet(process.env.PRIVATE_KEY, p);
-  const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, w);
   const args = [D.CORE, D.KYC, D.JAG, D.REF, D.HOLD, D.PRICE, RATE_SCALE];
-  const dtx = await fab.getDeployTransaction(...args);
-  const est = await p.estimateGas({ ...dtx, from: w.address });
-  const m = await w.sendTransaction({ ...dtx, type: 0, gasPrice: gp, gasLimit: (est * 13n) / 10n });
-  console.log('deploy tx', m.hash); const rc = await m.wait();
-  const addr = rc.contractAddress; console.log('ClubberMarketplaceV6:', addr);
-  fs.writeFileSync('deployed-v6.json', JSON.stringify({ ClubberMarketplaceV6: addr, args }, null, 2));
+  const ci = process.argv.indexOf('--conectar');
+  let addr;
+  if (ci >= 0) { // solo conecta un v6 ya desplegado, sin desplegar de nuevo
+    addr = A(process.argv[ci + 1] || fallo('Uso: --conectar 0x<direccion del v6>'));
+    if ((await p.getCode(addr)) === '0x') fallo('No hay contrato en esa direccion.');
+    console.log('Usando v6 ya desplegado:', addr);
+  } else {
+    const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, w);
+    const dtx = await fab.getDeployTransaction(...args);
+    const est = await p.estimateGas({ ...dtx, from: w.address });
+    const m = await w.sendTransaction({ ...dtx, type: 0, gasPrice: gp, gasLimit: (est * 13n) / 10n });
+    console.log('deploy tx', m.hash); const rc = await m.wait();
+    addr = rc.contractAddress; console.log('ClubberMarketplaceV6:', addr);
+  }
+  try { fs.writeFileSync('deployed-v6.json', JSON.stringify({ ClubberMarketplaceV6: addr, args: args.map(String) }, null, 2)); } catch (e) { console.error('(no se pudo guardar deployed-v6.json: ' + e.message + ')'); }
   try {
-    const core = new ethers.Contract(D.CORE, ['function setOperator(address,bool)'], w);
+    const core = new ethers.Contract(D.CORE, ['function setOperator(address,bool)','function authorizedOperators(address) view returns (bool)'], w);
+    if (await core.authorizedOperators(addr)) { console.log('✓ Ya estaba autorizado como operador.'); return; }
     const e2 = await core.setOperator.estimateGas(addr, true);
     const t2 = await core.setOperator(addr, true, { type: 0, gasPrice: gp, gasLimit: (e2 * 13n) / 10n }); await t2.wait();
     console.log('✓ Conectado al núcleo del Escrow (setOperator).');
