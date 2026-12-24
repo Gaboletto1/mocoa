@@ -15,12 +15,14 @@ const ABI = {
   reg: ['function setGuardians(address[],uint8)', 'function guardiansOf(address) view returns (address[],uint8)'],
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
+  es: ['function markDelivered(uint256)', 'function getCore(uint256) view returns (address buyer,address realBuyer,address seller,uint256 amount,uint256 sellerAmount,uint256 feeProtocol,uint256 feeSocial,uint256 feeArbitration,uint8 status,uint8 kycRequired)'],
+  rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
   mk: ['function updateListing(uint256 listingId,uint256 priceCOPCents,uint256 stock,string metadataURI,bool active)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
     'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,uint256 stock,string metadataURI)',
-    'function confirmReceipt(uint256)', 'function claimItem(uint256)', 'function acknowledgeWarning(uint256)',
+    'function confirmReceipt(uint256)', 'function disputePurchase(uint256)', 'function claimItem(uint256)', 'function acknowledgeWarning(uint256)',
     'function listingCount() view returns (uint256)', 'function purchaseCount() view returns (uint256)', 'function uri(uint256) view returns (string)',
     'function purchases(uint256) view returns (uint256 listingId,address buyer,uint256 escrowTxId,bool claimed,uint256 priceJAG)'],
 };
@@ -138,6 +140,7 @@ const publicar = accion('Publicando', async () => {
   const pesos = Math.round(Number($('p-cop').value || 0));
   const centavos = BigInt(pesos) * 100n; // el anuncio queda en pesos; los JAG se calculan al comprar
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
+  const defectos = $('p-defectos').value.trim(); if (defectos) meta.defectos = defectos;
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const cantidad = Math.round(Number($('p-cantidad').value || 1));
   if (!(cantidad >= 1 && cantidad <= 10000)) throw new Error('La cantidad debe estar entre 1 y 10.000');
@@ -150,6 +153,11 @@ const publicar = accion('Publicando', async () => {
   }
   await enviar(calls);
 });
+// Qué implica el tipo elegido (las reglas las aplica el contrato; aquí solo se informa)
+function pintarNota() {
+  const cat = Number($('p-tipo').value.split(',')[0]);
+  $('p-nota').textContent = ([0, 5, 6].includes(cat) ? 'Admite retracto: el comprador tiene 8 días para retractarse (Art. 47, Ley 1480). ' : 'No admite retracto. ') + 'La garantía legal mínima según la condición la aplica el contrato; abajo puedes sumar días extra.';
+}
 // ── Plantillas de publicación (se guardan en este dispositivo, sin gas) ──
 const plantillas = () => store.get('mocoa.plantillas') || [];
 function pintarPlantillas() {
@@ -162,10 +170,10 @@ function aplicarPlantilla() {
   const i = $('p-plantilla').value; $('b-plantilla-borrar').hidden = i === '';
   if (i === '') return; const x = plantillas()[Number(i)]; if (!x) return;
   $('p-titulo').value = x.titulo; $('p-desc').value = x.descripcion; $('p-cop').value = x.cop; $('p-tipo').value = x.tipo;
-  $('p-garantia').value = x.garantia; $('p-cantidad').value = x.cantidad; deCopAJag();
+  $('p-garantia').value = x.garantia; $('p-cantidad').value = x.cantidad; $('p-defectos').value = x.defectos || ''; pintarNota(); deCopAJag();
 }
 function guardarPlantilla() {
-  const x = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), cop: $('p-cop').value, tipo: $('p-tipo').value, garantia: $('p-garantia').value, cantidad: $('p-cantidad').value };
+  const x = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), cop: $('p-cop').value, tipo: $('p-tipo').value, garantia: $('p-garantia').value, cantidad: $('p-cantidad').value, defectos: $('p-defectos').value };
   if (!x.titulo) { aviso('Pon un título para guardar la plantilla.', 'error'); return; }
   const l = plantillas().filter((y) => y.titulo !== x.titulo); l.unshift(x); store.set('mocoa.plantillas', l.slice(0, 30));
   pintarPlantillas(); $('p-plantilla').value = '0'; $('b-plantilla-borrar').hidden = false; aviso('Plantilla guardada en este dispositivo.', 'ok');
@@ -286,7 +294,23 @@ async function mercado() {
     if (esComprador) {
       const d = tarjeta(m.titulo || `Publicación ${lid}`, `Tu compra · ${cop(Number(l.priceCOPCents) / 100)} COP · pagaste ${fmt(b.priceJAG)} JAG`);
       boton(d, 'Ya lo recibí', () => confirmar(pid)); boton(d, 'Reclamar mi compra', () => reclamarItem(pid)); cont.append(d); hay++;
-    } else if (mismo(l.seller) && C.REWARD) {
+    } else if (mismo(l.seller)) {
+      // Mis ventas: marcar entregado (Active) y cobrar tras la ventana de retracto (Held)
+      let st = null, tr = null;
+      try { st = Number((await rd(C.ESCROW, 'es', 'getCore', [b.escrowTxId])).status); tr = await rd(C.RETRACT, 'rt', 'terms', [b.escrowTxId]); } catch { /* sin lectura */ }
+      const nombre = m.titulo || `Publicación ${lid}`;
+      if (st === 0) {
+        const d = tarjeta(nombre, `Venta #${pid} · por entregar. Cuando entregues, márcalo para que el comprador pueda confirmar.`);
+        boton(d, 'Marcar entregado', () => accion('Marcando entregado', () => enviar([{ to: C.ESCROW, data: iface.es.encodeFunctionData('markDelivered', [b.escrowTxId]) }]))());
+        cont.append(d); hay++;
+      } else if (st === 7 && tr && Number(tr.phase) === 1) {
+        const hasta = new Date(Number(tr.retractDeadline) * 1000), vencido = Date.now() > hasta.getTime();
+        const d = tarjeta(nombre, `Venta #${pid} · pago retenido por el derecho de retracto del comprador (hasta ${hasta.toLocaleDateString('es-CO')}).`);
+        if (vencido) boton(d, 'Cobrar mi venta', () => accion('Cobrando tu venta', () => enviar([{ to: C.RETRACT, data: iface.rt.encodeFunctionData('claimAfterRetract', [b.escrowTxId]) }]))());
+        cont.append(d); hay++;
+      }
+    }
+    if (!esComprador && mismo(l.seller) && C.REWARD) {
       let puede = false; try { puede = await rd(C.REWARD, 'rw', 'puedeReclamarVenta', [pid, ACC.address]); } catch { /* sin premio */ }
       if (puede) { // primera venta ya cobrada: premio (solo si el módulo confirma que se puede pagar)
         const d = tarjeta(m.titulo || `Publicación ${lid}`, `Vendiste por primera vez. Tienes un premio de $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG.`);
@@ -340,7 +364,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas();
+  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();
