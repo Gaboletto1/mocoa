@@ -56,7 +56,7 @@ contract ClubberMarketplaceV6 {
 
     uint256 public constant BAND_PCT   = 20;      // la tasa no puede alejarse mas de 20 % del ancla
     uint256 public constant ANCHOR_AGE = 1 days;  // el ancla se renueva como maximo una vez al dia
-    uint256 public constant STALE_AFTER = 7 days; // si el mercado se mueve de verdad, cualquiera puede re-anclar tras 7 dias
+    uint256 public constant STALE_AFTER = 1 days; // si el mercado se mueve de verdad, cualquiera puede re-anclar tras 1 dia
 
     IEscrowCore      public immutable escrow;
     IComplyKYC       public immutable complyKYC;
@@ -156,7 +156,7 @@ contract ClubberMarketplaceV6 {
         if (block.timestamp >= anchorAt + ANCHOR_AGE) { anchorRate = rate; anchorAt = block.timestamp; }
     }
 
-    /// @notice Sale del bloqueo si la tasa real quedo fuera de la banda por mas de 7 dias (cambio de mercado,
+    /// @notice Sale del bloqueo si la tasa real quedo fuera de la banda por mas de 1 dia (cambio de mercado,
     ///         no un error puntual del oraculo, que se corrige en ese plazo). Cualquiera puede llamarla.
     function reanchor() external {
         require(block.timestamp >= anchorAt + STALE_AFTER, "M13");

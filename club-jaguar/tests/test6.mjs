@@ -56,9 +56,8 @@ t('dentro de la banda (+19 %) se acepta', (await call('ClubberMarketplaceV6',mk,
 T += 86401n; await call('MPrice',price,U,'set',[rate(147.15*1.35)]);
 t('tras un dia sin renovar, +35 % sigue rechazado (la banda es del ancla, no se desliza)', (await call('ClubberMarketplaceV6',mk,BUY,'purchase',[3,300,604800,10n**30n])).why==='M11');
 await call('MPrice',price,U,'set',[rate(147.15*1.37)]);
-t('re-anclar antes de 7 dias rechazado (M13)', (await call('ClubberMarketplaceV6',mk,BUY2,'reanchor')).why==='M13');
-T += 6n*86400n;
-t('tras 7 dias fuera de banda, cualquiera puede re-anclar', (await call('ClubberMarketplaceV6',mk,BUY2,'reanchor')).ok);
+t('tras 1 dia fuera de banda, cualquiera puede re-anclar', (await call('ClubberMarketplaceV6',mk,BUY2,'reanchor')).ok);
+t('re-anclar de nuevo de inmediato rechazado (M13)', (await call('ClubberMarketplaceV6',mk,BUY2,'reanchor')).why==='M13');
 t('con el ancla nueva la compra a +37 % se acepta', (await call('ClubberMarketplaceV6',mk,BUY,'purchase',[3,300,604800,10n**30n])).ok);
 await call('MPrice',price,U,'set',[0n]);
 t('tasa cero rechazada (M10)', (await call('ClubberMarketplaceV6',mk,U,'quote',[0])).why==='M10');
