@@ -15,6 +15,7 @@ const ABI = {
   reg: ['function setGuardians(address[],uint8)', 'function guardiansOf(address) view returns (address[],uint8)'],
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
+  rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
   mk: ['function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
@@ -139,8 +140,27 @@ const publicar = accion('Publicando', async () => {
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const uri = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
-  await enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [centavos, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }]);
+  const calls = [{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [centavos, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }];
+  // Primera publicación: el premio se reclama en la misma operación (el anuncio nuevo queda con el id = listingCount actual).
+  if (pesos >= Number(C.REWARD_MIN_COP || 0) && (await premioDisponible())) {
+    const id = await rd(C.MARKET, 'mk', 'listingCount');
+    calls.push({ to: C.REWARD, data: iface.rw.encodeFunctionData('claim', [id]) });
+  }
+  await enviar(calls);
 });
+// Devuelve los JAG del premio por primera publicación si esta cuenta aún puede reclamarlo y la Reserve tiene presupuesto; si no, null.
+async function premioDisponible() {
+  if (!C.REWARD || !ACC) return null;
+  try {
+    const [puede, q, alw, bal] = await Promise.all([rd(C.REWARD, 'rw', 'puedeReclamar', [ACC.address]), rd(C.REWARD, 'rw', 'quote'), rd(C.JAG, 'jag', 'allowance', [C.RESERVA, C.REWARD]), rd(C.JAG, 'jag', 'balanceOf', [C.RESERVA])]);
+    return puede && alw >= q && bal >= q ? q : null; // hay premio mientras la Reserve tenga con qué pagarlo
+  } catch { return null; }
+}
+async function pintarPremio() {
+  const el = $('premio'); if (!el) return;
+  const q = await premioDisponible();
+  el.textContent = q ? `Tu primera publicación te regala $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG (≈ ${fmt(q)} JAG), con un anuncio de al menos $${Number(C.REWARD_MIN_COP || 0).toLocaleString('es-CO')} COP.` : '';
+}
 async function comprar(id) {
   const q = await rd(C.MARKET, 'mk', 'quote', [id]); // JAG que cuesta hoy, según el protocolo
   const maxPrecio = (q * 102n) / 100n; // tope del comprador: hasta 2 % más si el precio se mueve antes de confirmar
@@ -232,6 +252,19 @@ async function mercado() {
   for (let id = n - 1; id >= 0 && hay < 30; id--) {
     const [l, b] = await Promise.all([rd(C.MARKET, 'mk', 'listings', [id]), rd(C.MARKET, 'mk', 'purchases', [id])]);
     const comprador = String(b[0]), mio = ACC && comprador.toLowerCase() === ACC.address.toLowerCase(), libre = comprador === ethers.ZeroAddress;
+    if (!libre && !mio && ACC && C.REWARD && String(l.seller).toLowerCase() === ACC.address.toLowerCase()) {
+      // Venta mía ya cobrada: premio por primera venta (solo si el módulo confirma que se puede pagar).
+      let puede = false; try { puede = await rd(C.REWARD, 'rw', 'puedeReclamarVenta', [id, ACC.address]); } catch { /* sin premio */ }
+      if (puede) {
+        hay++; const d = document.createElement('div'); d.className = 'card';
+        const h = document.createElement('b'); h.textContent = leerMeta(l.metadataURI).titulo || `Publicación ${id}`;
+        const p = document.createElement('p'); p.textContent = `Vendiste por primera vez. Tienes un premio de $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG.`;
+        const x = document.createElement('button'); x.textContent = 'Reclamar mi premio por vender';
+        x.onclick = () => accion('Reclamando tu premio', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimSale', [id]) }]))();
+        d.append(h, p, x); cont.append(d);
+      }
+      continue;
+    }
     if (!libre && !mio) continue;
     if (libre && !l.active) continue;
     hay++;
@@ -252,6 +285,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
+  pintarPremio().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
