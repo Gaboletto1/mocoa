@@ -98,8 +98,11 @@ async function enviar(calls, A = ACC) {
   try {
     const e = await call('eth_estimateUserOperationGas', [armar('0x'), C.ENTRYPOINT]);
     const m = (v, d) => (v ? (BigInt(v) * 12n) / 10n : d);
-    g = { call: m(e.callGasLimit, g.call), ver: m(e.verificationGasLimit, g.ver), pre: m(e.preVerificationGas, g.pre),
-      pmVer: m(e.paymasterVerificationGasLimit, g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
+    // La estimación va con firma vacía: el contrato sale antes de verificar la passkey y subestima el gas de verificación
+    // (por eso AA26). Los límites de verificación nunca bajan de los valores base; el resto sí se ajusta a lo medido.
+    const mx = (a, b) => (a > b ? a : b);
+    g = { call: m(e.callGasLimit, g.call), ver: mx(m(e.verificationGasLimit, g.ver), g.ver), pre: m(e.preVerificationGas, g.pre),
+      pmVer: mx(m(e.paymasterVerificationGasLimit, g.pmVer), g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
   } catch (err) { if (/AA\d\d|revert/i.test(String(err.message))) throw err; /* bundler sin estimación: se usan los límites fijos */ }
   const reserva = (g.call + g.ver + g.pre + g.pmVer + g.pmPost) * maxFee;
   const dep = BigInt(await rpc('eth_call', [{ to: C.ENTRYPOINT, data: ethers.id('balanceOf(address)').slice(0, 10) + ethers.zeroPadValue(C.PAYMASTER, 32).slice(2) }, 'latest']));
