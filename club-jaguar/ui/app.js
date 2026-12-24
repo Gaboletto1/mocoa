@@ -74,8 +74,8 @@ async function enviar(calls, A = ACC) {
     ? iface.acc.encodeFunctionData('execute', [calls[0].to, 0, calls[0].data])
     : iface.acc.encodeFunctionData('executeBatch', [calls.map((c) => c.to), calls.map(() => 0), calls.map((c) => c.data)]);
   const prio0 = BigInt(await rpc('eth_maxPriorityFeePerGas', []).catch(() => '0x0'));
-  const prio = prio0 > 30_000_000_000n ? prio0 : 30_000_000_000n;
-  const maxFee = (BigInt(await rpc('eth_gasPrice', [])) * 125n) / 100n + prio; // margen de 25 %: el depósito del paymaster debe cubrir gas × maxFee antes de ejecutar
+  let prio = prio0 > 30_000_000_000n ? prio0 : 30_000_000_000n;
+  let maxFee = (BigInt(await rpc('eth_gasPrice', [])) * 125n) / 100n + prio; // margen de 25 %: el depósito del paymaster debe cubrir gas × maxFee antes de ejecutar
   const initCode = nuevo ? C.FACTORY + iface.fac.encodeFunctionData('createAccount', [pubBytes(BigInt(A.qx), BigInt(A.qy)), saltDe(A.credentialId)]).slice(2) : '0x';
   let g = { call: 500000n, ver: nuevo ? 3000000n : 1200000n, pre: 150000n, pmVer: 600000n, pmPost: 200000n };
   const pmAndData = () => C.PAYMASTER + hex16(g.pmVer) + hex16(g.pmPost) + C.PAYMASTER_DATA.slice(2);
@@ -85,13 +85,18 @@ async function enviar(calls, A = ACC) {
     paymaster: C.PAYMASTER, paymasterVerificationGasLimit: ethers.toBeHex(g.pmVer), paymasterPostOpGasLimit: ethers.toBeHex(g.pmPost), paymasterData: C.PAYMASTER_DATA, signature,
     ...(nuevo ? { factory: initCode.slice(0, 42), factoryData: '0x' + initCode.slice(42) } : {}) });
   const call = async (method, params) => { const r = await (await fetch(C.RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw new Error(r.error.message); return r.result; };
+  // El bundler exige un mínimo de maxFeePerGas: se lo pedimos a él en vez de calcularlo.
+  try { const pr = await call('pimlico_getUserOperationGasPrice', []); const f = pr.standard || pr.fast; if (f) { maxFee = BigInt(f.maxFeePerGas); prio = BigInt(f.maxPriorityFeePerGas); } } catch { /* sin ese método: se queda el cálculo local */ }
   // Se mide el gas en vez de fijarlo (crear la cuenta cuesta mucho más que operar con ella). El contrato devuelve "firma inválida" sin revertir, así que se puede estimar con firma vacía.
   try {
     const e = await call('eth_estimateUserOperationGas', [armar('0x'), C.ENTRYPOINT]);
-    const m = (v, d) => (v ? (BigInt(v) * 13n) / 10n : d);
+    const m = (v, d) => (v ? (BigInt(v) * 12n) / 10n : d);
     g = { call: m(e.callGasLimit, g.call), ver: m(e.verificationGasLimit, g.ver), pre: m(e.preVerificationGas, g.pre),
       pmVer: m(e.paymasterVerificationGasLimit, g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
   } catch (err) { if (/AA\d\d|revert/i.test(String(err.message))) throw err; /* bundler sin estimación: se usan los límites fijos */ }
+  const reserva = (g.call + g.ver + g.pre + g.pmVer + g.pmPost) * maxFee;
+  const dep = BigInt(await rpc('eth_call', [{ to: C.ENTRYPOINT, data: ethers.id('balanceOf(address)').slice(0, 10) + ethers.zeroPadValue(C.PAYMASTER, 32).slice(2) }, 'latest']));
+  if (dep < reserva) throw new Error(`El depósito del paymaster no alcanza: tiene ${ethers.formatEther(dep)} POL y esta operación reserva ${ethers.formatEther(reserva)} POL.`);
   const packed = [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData(), '0x'];
   const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
   const op = armar(await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID));
