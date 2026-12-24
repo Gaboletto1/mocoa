@@ -1,5 +1,5 @@
 // Club Jaguar — interfaz mínima. Sin servidor: todo se firma en el dispositivo con la passkey.
-import { crearPasskey, firmar } from './passkey.js';
+import { crearPasskey, firmar, encodeAssertion, _util } from './passkey.js';
 const { ethers } = window;
 const $ = (id) => document.getElementById(id);
 let C, ACC = null, provider;
@@ -94,20 +94,25 @@ async function enviar(calls, A = ACC) {
   const call = async (method, params) => { const r = await (await fetch(C.RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw new Error(r.error.message); return r.result; };
   // El bundler exige un mínimo de maxFeePerGas: se lo pedimos a él en vez de calcularlo.
   try { const pr = await call('pimlico_getUserOperationGasPrice', []); const f = pr.standard || pr.fast; if (f) { maxFee = BigInt(f.maxFeePerGas); prio = BigInt(f.maxPriorityFeePerGas); } } catch { /* sin ese método: se queda el cálculo local */ }
-  // Se mide el gas en vez de fijarlo (crear la cuenta cuesta mucho más que operar con ella). El contrato devuelve "firma inválida" sin revertir, así que se puede estimar con firma vacía.
+  // Se mide el gas en vez de fijarlo (crear la cuenta cuesta mucho más que operar con ella). Con firma vacía el contrato sale antes de
+  // verificar la passkey y el bundler subestima el gas de verificación (medido: 61.585 estimado frente a ~82.000 reales → AA26).
+  // Por eso se estima con una firma de forma completa (flags y challenge correctos, r y s inventados): recorre todo el camino de
+  // verificación y termina en "firma inválida", sin revertir, con el costo real.
+  const empaquetar = () => [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData(), '0x'];
   try {
-    const e = await call('eth_estimateUserOperationGas', [armar('0x'), C.ENTRYPOINT]);
+    const hEst = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [empaquetar()]);
+    const authData = ethers.getBytes(ethers.concat([ethers.sha256(ethers.toUtf8Bytes(C.RP_ID)), '0x05', '0x00000000']));
+    const cdj = `{"type":"webauthn.get","challenge":"${_util.b64u(ethers.getBytes(hEst))}","origin":"https://${C.RP_ID}","crossOrigin":false}`;
+    const firmaDePrueba = encodeAssertion(ethers.AbiCoder, { authData, cdj, r: 2n ** 200n + 12345n, s: 2n ** 200n + 67890n });
+    const e = await call('eth_estimateUserOperationGas', [armar(firmaDePrueba), C.ENTRYPOINT]);
     const m = (v, d) => (v ? (BigInt(v) * 12n) / 10n : d);
-    // La estimación va con firma vacía: el contrato sale antes de verificar la passkey y subestima el gas de verificación
-    // (por eso AA26). Los límites de verificación nunca bajan de los valores base; el resto sí se ajusta a lo medido.
-    const mx = (a, b) => (a > b ? a : b);
-    g = { call: m(e.callGasLimit, g.call), ver: mx(m(e.verificationGasLimit, g.ver), g.ver), pre: m(e.preVerificationGas, g.pre),
-      pmVer: mx(m(e.paymasterVerificationGasLimit, g.pmVer), g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
+    g = { call: m(e.callGasLimit, g.call), ver: m(e.verificationGasLimit, g.ver), pre: m(e.preVerificationGas, g.pre),
+      pmVer: m(e.paymasterVerificationGasLimit, g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
   } catch (err) { if (/AA\d\d|revert/i.test(String(err.message))) throw err; /* bundler sin estimación: se usan los límites fijos */ }
   const reserva = (g.call + g.ver + g.pre + g.pmVer + g.pmPost) * maxFee;
   const dep = BigInt(await rpc('eth_call', [{ to: C.ENTRYPOINT, data: ethers.id('balanceOf(address)').slice(0, 10) + ethers.zeroPadValue(C.PAYMASTER, 32).slice(2) }, 'latest']));
   if (dep < reserva) throw new Error(`El depósito del paymaster no alcanza: tiene ${ethers.formatEther(dep)} POL y esta operación reserva ${ethers.formatEther(reserva)} POL.`);
-  const packed = [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData(), '0x'];
+  const packed = empaquetar();
   const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
   const op = armar(await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID));
   const h = await call('eth_sendUserOperation', [op, C.ENTRYPOINT]);
