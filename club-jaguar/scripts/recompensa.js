@@ -4,6 +4,7 @@
 //   node recompensa.js                                   simulación
 //   node recompensa.js --ejecutar --presupuesto 20000    despliega y la Reserve aprueba 20.000 JAG de presupuesto
 //   node recompensa.js --ejecutar --presupuesto 20000 --nuevo 0x..   retoma con un módulo ya desplegado
+// La wallet de compliance del módulo es el deployer: registra la cédula de cada Clubber con registrar-cedula.js.
 // Opcional: --minimo 1000  (precio mínimo del anuncio en pesos para que cuente; por defecto 1000)
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -63,7 +64,7 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
   if (ni >= 0) { addr = A(args[ni + 1] || fallo('Uso: --nuevo 0x<direccion>')); if ((await p.getCode(addr)) === '0x') fallo('No hay contrato en esa dirección.'); console.log('Usando módulo ya desplegado:', addr); }
   else {
     const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, dep);
-    const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo);
+    const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo, D.DEPLOYER);
     const m = await dep.sendTransaction({ ...dtx, ...(await opts(dep, dtx)) }); console.log('deploy tx', m.hash);
     addr = (await m.wait()).contractAddress; console.log('FirstListingReward:', addr);
   }
