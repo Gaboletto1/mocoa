@@ -118,7 +118,11 @@ const pedirVerificacion = () => {
 const reclamar = accion('Reclamando tu bienvenida', async () => {
   const ref = new URLSearchParams(location.search).get('ref');
   const r = ethers.isAddress(ref || '') ? ref : C.REF_DEFECTO;
-  await enviar([{ to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) }]);
+  // el gas se paga en JAG y el paymaster solo cobra lo que la cuenta le aprobó: se aprueba junto con la bienvenida,
+  // en esta misma operación (que cubre la reserva porque la cuenta aún no tiene JAG)
+  await enviar([
+    { to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) },
+    { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.PAYMASTER, ethers.MaxUint256]) }]);
 });
 const publicar = accion('Publicando', async () => {
   const t = $('p-tipo').value.split(',').map(Number); // [categoría, condición]
