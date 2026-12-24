@@ -2,7 +2,7 @@
 // Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación) y le da su presupuesto desde la Reserve.
 // Ejecutar en ~/mocoa-deploy (usa su .env). Sin --ejecutar: compila, lee precio y saldos, y muestra el plan sin enviar nada.
 //   node recompensa.js                                   simulación
-//   node recompensa.js --ejecutar --presupuesto 20000    despliega y la Reserve aprueba 20.000 JAG de presupuesto
+//   node recompensa.js --ejecutar --presupuesto 20000    (o --presupuesto reserva = mientras haya JAG en la Reserve) despliega y la Reserve aprueba 20.000 JAG de presupuesto
 //   node recompensa.js --ejecutar --presupuesto 20000 --nuevo 0x..   retoma con un módulo ya desplegado
 // La wallet de compliance del módulo es el deployer: registra la cédula de cada Clubber con registrar-cedula.js.
 // Opcional: --minimo 1000  (precio mínimo del anuncio en pesos para que cuente; por defecto 1000)
@@ -45,12 +45,14 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
   console.log(`1 JAG = $${copPorJag.toFixed(2)} COP → el premio de $50.000 COP son ${fmt(premio)} JAG por Clubber`);
   console.log(`Reserve: ${fmt(saldo)} JAG · anuncio mínimo que cuenta: $${Number(minimo) / 100} COP`);
   const pres = val('--presupuesto');
-  if (pres) console.log(`Presupuesto pedido: ${pres} JAG ≈ ${Math.floor(Number(pres) / (Number(premio) / 1e18))} premios`);
+  if (pres === 'reserva') console.log(`Presupuesto: toda la disponibilidad de la Reserve ≈ ${Math.floor(Number(saldo) / Number(premio))} premios hoy`);
+  else if (pres) console.log(`Presupuesto pedido: ${pres} JAG ≈ ${Math.floor(Number(pres) / (Number(premio) / 1e18))} premios`);
   if (!EJ) { console.log('\nSimulación: no se envió nada. Para desplegar: node recompensa.js --ejecutar --presupuesto <JAG>'); return; }
 
-  if (!pres || !(Number(pres) > 0)) fallo('Falta --presupuesto <JAG>: es el tope total que la Reserve pone a disposición de las recompensas.');
-  const presupuesto = ethers.parseUnits(String(pres), 18);
-  if (presupuesto > saldo) fallo('El presupuesto supera el saldo de la Reserve.');
+  if (!pres || (pres !== 'reserva' && !(Number(pres) > 0))) fallo('Falta --presupuesto <JAG>: es el tope total que la Reserve pone a disposición de las recompensas.');
+  // --presupuesto reserva: el premio se paga mientras la Reserve tenga JAG (approve ilimitado; se pausa con approve 0).
+  const presupuesto = pres === 'reserva' ? ethers.MaxUint256 : ethers.parseUnits(String(pres), 18);
+  if (pres !== 'reserva' && presupuesto > saldo) fallo('El presupuesto supera el saldo de la Reserve.');
   if (!process.env.PRIVATE_KEY) fallo('Falta PRIVATE_KEY en .env');
   const dep = new ethers.Wallet(process.env.PRIVATE_KEY, p);
   if (dep.address.toLowerCase() !== D.DEPLOYER.toLowerCase()) fallo(`PRIVATE_KEY (${dep.address}) no es el deployer esperado.`);
@@ -77,7 +79,7 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
     const jr = new ethers.Contract(D.JAG, jag.interface, res);
     const d = await jr.approve.populateTransaction(addr, presupuesto);
     const t2 = await res.sendTransaction({ ...d, ...(await opts(res, d)) }); await t2.wait();
-    console.log(`✓ La Reserve aprobó ${pres} JAG de presupuesto al módulo.`);
+    console.log(pres === 'reserva' ? '✓ La Reserve aprobó su disponibilidad al módulo (ilimitado).' : `✓ La Reserve aprobó ${pres} JAG de presupuesto al módulo.`);
     console.log('  approve vigente:', fmt(await jag.allowance(D.RESERVA, addr)), 'JAG');
   } catch (e) { console.error('✗ Falló el approve de la Reserve (' + (e.shortMessage || e.message) + '). Repite con --nuevo ' + addr); }
   console.log('\nDirección del módulo:', addr);

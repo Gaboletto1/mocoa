@@ -152,8 +152,8 @@ const publicar = accion('Publicando', async () => {
 async function premioDisponible() {
   if (!C.REWARD || !ACC) return null;
   try {
-    const [puede, q, alw] = await Promise.all([rd(C.REWARD, 'rw', 'puedeReclamar', [ACC.address]), rd(C.REWARD, 'rw', 'quote'), rd(C.JAG, 'jag', 'allowance', [C.RESERVA, C.REWARD])]);
-    return puede && alw >= q ? q : null;
+    const [puede, q, alw, bal] = await Promise.all([rd(C.REWARD, 'rw', 'puedeReclamar', [ACC.address]), rd(C.REWARD, 'rw', 'quote'), rd(C.JAG, 'jag', 'allowance', [C.RESERVA, C.REWARD]), rd(C.JAG, 'jag', 'balanceOf', [C.RESERVA])]);
+    return puede && alw >= q && bal >= q ? q : null; // hay premio mientras la Reserve tenga con qué pagarlo
   } catch { return null; }
 }
 async function pintarPremio() {
