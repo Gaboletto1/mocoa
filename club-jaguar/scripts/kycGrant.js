@@ -1,5 +1,5 @@
 // Mocoa — verifica a un Clubber en UN solo paso: KYC en ComplyKYC + cédula registrada en el módulo de premios.
-//   CED=<cedula> node kycGrant.js <wallet> [nivel] [pol]
+//   CED=<cedula> node kycGrant.js <wallet> [nivel] [pol]   (pol: solo si quieres enviar POL a la wallet; por defecto no envía)
 // El hash de la cédula lleva el secreto KYC_SECRET (nunca se publica la cédula ni se puede recalcular sin él) y es el
 // mismo en ComplyKYC y en el módulo de premios. Es idempotente: repetirlo no duplica nada.
 const { ethers } = require("ethers");
@@ -43,7 +43,7 @@ const REWARD = "0xEc2eD1ede72c51537720236C55DDd3062665a117"; // FirstListingRewa
     catch (e) { console.log("no se pudo registrar la cedula en los premios:", e.shortMessage || e.message); }
   }
 
-  const envio = ethers.parseEther(pol || "0.5");
-  if ((await p.getBalance(wallet)) < envio) { await (await w.sendTransaction({ to: wallet, value: envio })).wait(); console.log("POL enviado"); }
+  const envio = ethers.parseEther(pol || "0"); // las cuentas de Club Jaguar pagan el gas con JAG: solo se envía POL si lo pides
+  if (envio > 0n && (await p.getBalance(wallet)) < envio) { await (await w.sendTransaction({ to: wallet, value: envio })).wait(); console.log("POL enviado"); }
   console.log("saldo POL:", ethers.formatEther(await p.getBalance(wallet)));
 })().catch((e) => console.error(e.shortMessage || e.message));
