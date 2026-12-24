@@ -124,7 +124,8 @@ async function enviar(calls, A = ACC) {
     const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
   throw new Error('La red tardó demasiado; revisa en unos minutos');
 }
-const accion = (txt, fn) => async () => { try { aviso(txt + '…'); await fn(); aviso('Listo.', 'ok'); await pintar(); } catch (e) { aviso(String(e.shortMessage || e.message || e), 'error'); } };
+let ocupado = false; // una sola operación a la vez: un doble toque no publica ni paga dos veces
+const accion = (txt, fn) => async () => { if (ocupado) { aviso('Espera: hay una operación en curso.'); return; } ocupado = true; try { aviso(txt + '…'); await fn(); aviso('Listo.', 'ok'); await pintar(); } catch (e) { aviso(String(e.shortMessage || e.message || e), 'error'); } finally { ocupado = false; } };
 
 // ── Acciones ──
 const pedirVerificacion = () => {
@@ -305,8 +306,10 @@ function pintarSaldo() {
   $('saldo').textContent = fmt(SALDO) + ' JAG';
   $('saldo-cop').textContent = TASA ? '≈ ' + cop(Number(ethers.formatUnits(SALDO, 18)) * TASA) + ' COP' : '';
 }
+let marcaMercado = 0; // si dos lecturas se cruzan, solo pinta la última y siempre de una vez
 async function mercado() {
-  const cont = $('lista'); cont.textContent = 'Cargando…';
+  const destino = $('lista'), mi = ++marcaMercado; destino.textContent = 'Cargando…';
+  const cont = document.createElement('div');
   const yo = ACC ? ACC.address.toLowerCase() : null, mismo = (a) => yo && String(a).toLowerCase() === yo;
   const tarjeta = (titulo, texto) => { const d = document.createElement('div'); d.className = 'card'; const h = document.createElement('b'); h.textContent = titulo; const p = document.createElement('p'); p.textContent = texto; d.append(h, p); return d; };
   const boton = (d, t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
@@ -387,6 +390,7 @@ async function mercado() {
     cont.append(d); hay++;
   }
   if (!hay) cont.textContent = 'Aún no hay publicaciones.';
+  if (mi === marcaMercado) destino.replaceChildren(...cont.childNodes);
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
