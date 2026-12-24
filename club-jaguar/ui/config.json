@@ -21,5 +21,9 @@
   "ENTREGA_SEG": 604800,
   "RETRACTO_CID": "bafkreigkdzacownwrba7c2ank6odrp4kag4j3hwmubb7wqoov5t3ckxc4y",
   "RETRACTO_TEXTO": "Ejerzo el derecho de retracto previsto en el artículo 47 de la Ley 1480 de 2011 sobre el precio del bien. Reconozco que la comisión del protocolo corresponde a un servicio de intermediación y ejecución automatizada del pago efectivamente prestado, y que asumo los costos de transporte de la devolución.",
-  "PRICE_REGISTRY": "0x519EB5229868D133450E89E6E0b6A3ae150B1713"
+  "PRICE_REGISTRY": "0x519EB5229868D133450E89E6E0b6A3ae150B1713",
+  "RESERVA": "0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3",
+  "REWARD": "",
+  "REWARD_COP": 50000,
+  "REWARD_MIN_COP": 1000
 }

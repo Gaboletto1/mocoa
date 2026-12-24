@@ -1,0 +1,58 @@
+import { EVM } from '@ethereumjs/evm'; import { Common, Chain, Hardfork } from '@ethereumjs/common'; import { DefaultStateManager } from '@ethereumjs/statemanager';
+import { hexToBytes, bytesToHex, Address } from '@ethereumjs/util'; import { ethers } from 'ethers'; import fs from 'node:fs'; import solc from 'solc';
+const src = { 'R.sol': { content: fs.readFileSync('../contracts/FirstListingReward.sol','utf8') }, 'M.sol': { content: fs.readFileSync('./MocksRW.sol','utf8') }, 'P.sol': { content: fs.readFileSync('./MocksPM.sol','utf8') } };
+const o = JSON.parse(solc.compile(JSON.stringify({ language:'Solidity', sources: src, settings:{ optimizer:{enabled:true,runs:1}, evmVersion:'shanghai', outputSelection:{'*':{'*':['abi','evm.bytecode.object','evm.deployedBytecode.object']}} } })));
+(o.errors||[]).filter(e=>e.severity==='error').forEach(e=>console.log(e.formattedMessage));
+const K = {}; for (const [f,cs] of Object.entries(o.contracts)) for (const [n,c] of Object.entries(cs)) K[n] = { abi:c.abi, bytecode:'0x'+c.evm.bytecode.object };
+console.log('FirstListingReward bytes:', o.contracts['R.sol'].FirstListingReward.evm.deployedBytecode.object.length/2);
+const I = n => new ethers.Interface(K[n].abi);
+const evm = await EVM.create({ common: new Common({ chain: Chain.Mainnet, hardfork: Hardfork.Shanghai }), stateManager: new DefaultStateManager() });
+const A = n => new Address(hexToBytes('0x'+n.toString(16).padStart(40,'0'))); const S = a => a.toString();
+const [OWN,RES,ANA,BOB,CAR] = [1,2,3,4,5].map(A);
+const blk = () => ({ header:{ timestamp:1_800_000_000n, number:1n, gasLimit:30_000_000n, baseFeePerGas:0n, difficulty:0n, prevRandao:new Uint8Array(32), coinbase:A(0), cliqueSigner:()=>A(0), getBlobGasPrice:()=>0n }});
+const dep = async (n,a=[]) => { const r = await evm.runCall({ data: hexToBytes(K[n].bytecode + (a.length?I(n).encodeDeploy(a).slice(2):'')), gasLimit: 12_000_000n, caller: OWN, block: blk() }); if (r.execResult.exceptionError) throw new Error('deploy '+n+': '+r.execResult.exceptionError.error); return r.createdAddress; };
+const call = async (n,to,c,f,a=[]) => { const r = await evm.runCall({ to, caller:c, data: hexToBytes(I(n).encodeFunctionData(f,a)), gasLimit:12_000_000n, block: blk() });
+  if (r.execResult.exceptionError) { let w='?'; try { w = ethers.AbiCoder.defaultAbiCoder().decode(['string'],'0x'+bytesToHex(r.execResult.returnValue).slice(10))[0]; } catch {} return { revert:true, why:w }; }
+  return { ok:true, ret: r.execResult.returnValue.length ? I(n).decodeFunctionResult(f, bytesToHex(r.execResult.returnValue)) : [] }; };
+let p=0,f=0; const t=(n,c)=>{c?p++:f++; console.log(c?'OK   ':'FALLA', n)};
+const E18=10n**18n, MIN = 100_000n; // anuncio mínimo $1.000 COP
+const tok = await dep('PTok'), mk = await dep('RMarket'), kyc = await dep('RKyc'), pr = await dep('RPrice');
+const rw = await dep('FirstListingReward',[S(mk),S(kyc),S(tok),S(pr),S(RES),MIN]);
+await call('RPrice',pr,OWN,'set',[14716n]);
+await call('PTok',tok,OWN,'mint',[S(RES), 100_000n*E18]);
+for (const a of [ANA,BOB]) await call('RKyc',kyc,OWN,'set',[S(a),true]);
+const esperado = 5_000_000n*E18/14716n;
+t('quote = $50.000 / 147,16 = '+ethers.formatEther(esperado)+' JAG', (await call('FirstListingReward',rw,OWN,'quote')).ret[0]===esperado);
+await call('RMarket',mk,OWN,'add',[S(ANA),1_200_000n]); // 0: Ana, $12.000
+await call('RMarket',mk,OWN,'add',[S(BOB),1_200_000n]); // 1: Bob
+await call('RMarket',mk,OWN,'add',[S(ANA),50_000n]);    // 2: Ana, $500 (bajo el mínimo)
+t('sin approve de la reserva no paga (y no queda marcado como reclamado)', (await call('FirstListingReward',rw,ANA,'claim',[0])).revert===true && (await call('FirstListingReward',rw,OWN,'claimed',[S(ANA)])).ret[0]===false);
+await call('PTok',tok,RES,'approve',[S(rw), 700n*E18]); // presupuesto: 2 recompensas
+t('reclamar una publicación ajena revierte (R3)', (await call('FirstListingReward',rw,ANA,'claim',[1])).why==='R3');
+t('anuncio bajo el mínimo revierte (R5)', (await call('FirstListingReward',rw,ANA,'claim',[2])).why==='R5');
+await call('RKyc',kyc,OWN,'set',[S(CAR),false]); await call('RMarket',mk,OWN,'add',[S(CAR),1_200_000n]);
+t('sin KYC revierte (R2)', (await call('FirstListingReward',rw,CAR,'claim',[3])).why==='R2');
+await call('RMarket',mk,OWN,'setActive',[0,false]);
+t('anuncio cancelado revierte (R3)', (await call('FirstListingReward',rw,ANA,'claim',[0])).why==='R3');
+await call('RMarket',mk,OWN,'setActive',[0,true]);
+const antes = (await call('PTok',tok,OWN,'balanceOf',[S(RES)])).ret[0];
+t('Ana reclama y recibe 339,76 JAG', (await call('FirstListingReward',rw,ANA,'claim',[0])).ok && (await call('PTok',tok,OWN,'balanceOf',[S(ANA)])).ret[0]===esperado);
+t('la reserva pagó exactamente eso', antes-(await call('PTok',tok,OWN,'balanceOf',[S(RES)])).ret[0]===esperado);
+t('el approve de la reserva se consumió (es el presupuesto)', (await call('PTok',tok,OWN,'allowance',[S(RES),S(rw)])).ret[0]===700n*E18-esperado);
+t('Ana no puede reclamar dos veces (R1)', (await call('FirstListingReward',rw,ANA,'claim',[0])).why==='R1');
+await call('RMarket',mk,OWN,'add',[S(ANA),1_200_000n]);
+t('ni con otra publicación suya (R1)', (await call('FirstListingReward',rw,ANA,'claim',[4])).why==='R1');
+// el valor sigue el precio del JAG al reclamar
+await call('RPrice',pr,OWN,'set',[29432n]); // el JAG vale el doble en pesos
+t('si el JAG sube al doble, Bob recibe la mitad de JAG', (await call('FirstListingReward',rw,BOB,'claim',[1])).ok && (await call('PTok',tok,OWN,'balanceOf',[S(BOB)])).ret[0]===5_000_000n*E18/29432n);
+// presupuesto agotado
+await call('RKyc',kyc,OWN,'set',[S(CAR),true]); await call('RMarket',mk,OWN,'add',[S(CAR),1_200_000n]);
+await call('RPrice',pr,OWN,'set',[14716n]);
+t('presupuesto agotado: el reclamo revierte sin pagar de más', (await call('FirstListingReward',rw,CAR,'claim',[5])).revert===true);
+// salvaguardas del precio
+await call('PTok',tok,RES,'approve',[S(rw), 100_000n*E18]);
+await call('RPrice',pr,OWN,'set',[0n]);
+t('precio cero revierte (R4)', (await call('FirstListingReward',rw,CAR,'claim',[5])).why==='R4');
+await call('RPrice',pr,OWN,'set',[100n]); // $1 COP por JAG -> 50.000 JAG, sobre el tope
+t('si el JAG se desplomara, el tope de 1.000 JAG frena el pago (R4)', (await call('FirstListingReward',rw,CAR,'claim',[5])).why==='R4');
+console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);

@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación) y le da su presupuesto desde la Reserve.
+// Ejecutar en ~/mocoa-deploy (usa su .env). Sin --ejecutar: compila, lee precio y saldos, y muestra el plan sin enviar nada.
+//   node recompensa.js                                   simulación
+//   node recompensa.js --ejecutar --presupuesto 20000    despliega y la Reserve aprueba 20.000 JAG de presupuesto
+//   node recompensa.js --ejecutar --presupuesto 20000 --nuevo 0x..   retoma con un módulo ya desplegado
+// Opcional: --minimo 1000  (precio mínimo del anuncio en pesos para que cuente; por defecto 1000)
+'use strict';
+const fs = require('fs'), path = require('path');
+require('dotenv').config();
+const { ethers } = require('ethers');
+const solc = require('solc');
+const args = process.argv.slice(2), EJ = args.includes('--ejecutar');
+const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
+const A = (s) => ethers.getAddress(s.toLowerCase());
+const D = {
+  MARKET: A('0x6721171be0f90eA6BFd74837787327eF810775D3'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
+  JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
+  RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'), DEPLOYER: A('0xAabd0aeBA6249fca5E398073791624EAF881Ef0E'),
+};
+const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
+const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { maximumFractionDigits: 2 });
+(async () => {
+  if (!process.env.RPC_URL) fallo('Falta RPC_URL en .env');
+  const f = [path.join(__dirname, 'FirstListingReward.sol'), path.join('contracts', 'FirstListingReward.sol')].find((x) => fs.existsSync(x));
+  if (!f) fallo('No encuentro FirstListingReward.sol');
+  const out = JSON.parse(solc.compile(JSON.stringify({ language: 'Solidity', sources: { 'R.sol': { content: fs.readFileSync(f, 'utf8') } },
+    settings: { optimizer: { enabled: true, runs: 1 }, outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object'] } } } })));
+  (out.errors || []).filter((e) => e.severity === 'error').forEach((e) => console.error(e.formattedMessage));
+  if ((out.errors || []).some((e) => e.severity === 'error')) fallo('No compiló');
+  const c = out.contracts['R.sol'].FirstListingReward;
+  console.log(`Compilado: ${c.evm.deployedBytecode.object.length / 2} bytes`);
+
+  const p = new ethers.JsonRpcProvider(process.env.RPC_URL, 137, { staticNetwork: true });
+  const gp = (BigInt(await p.send('eth_gasPrice', [])) * 115n) / 100n;
+  const jag = new ethers.Contract(D.JAG, ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'], p);
+  const reg = new ethers.Contract(D.PRICE, ['function getJAGPrice() view returns (uint256,uint256,uint256,uint256,uint256)'], p);
+  const rate = (await reg.getJAGPrice())[0];
+  const copPorJag = Number(rate) / 100;
+  if (!(copPorJag >= 10 && copPorJag <= 100000)) fallo('El precio del JAG no es verosímil. NO se despliega.');
+  const premio = (5000000n * 10n ** 18n) / rate;
+  const saldo = await jag.balanceOf(D.RESERVA);
+  const minimo = BigInt(Math.round(Number(val('--minimo') || 1000))) * 100n;
+  console.log(`1 JAG = $${copPorJag.toFixed(2)} COP → el premio de $50.000 COP son ${fmt(premio)} JAG por Clubber`);
+  console.log(`Reserve: ${fmt(saldo)} JAG · anuncio mínimo que cuenta: $${Number(minimo) / 100} COP`);
+  const pres = val('--presupuesto');
+  if (pres) console.log(`Presupuesto pedido: ${pres} JAG ≈ ${Math.floor(Number(pres) / (Number(premio) / 1e18))} premios`);
+  if (!EJ) { console.log('\nSimulación: no se envió nada. Para desplegar: node recompensa.js --ejecutar --presupuesto <JAG>'); return; }
+
+  if (!pres || !(Number(pres) > 0)) fallo('Falta --presupuesto <JAG>: es el tope total que la Reserve pone a disposición de las recompensas.');
+  const presupuesto = ethers.parseUnits(String(pres), 18);
+  if (presupuesto > saldo) fallo('El presupuesto supera el saldo de la Reserve.');
+  if (!process.env.PRIVATE_KEY) fallo('Falta PRIVATE_KEY en .env');
+  const dep = new ethers.Wallet(process.env.PRIVATE_KEY, p);
+  if (dep.address.toLowerCase() !== D.DEPLOYER.toLowerCase()) fallo(`PRIVATE_KEY (${dep.address}) no es el deployer esperado.`);
+  // La llave de la Reserve se busca en .env por su dirección (no se imprime ni se adivina el nombre de la variable).
+  const kRes = Object.values(process.env).find((v) => /^0x[0-9a-fA-F]{64}$/.test(v) && new ethers.Wallet(v).address.toLowerCase() === D.RESERVA.toLowerCase());
+  if (!kRes) fallo('No encuentro en .env la clave privada de la Reserve (' + D.RESERVA + '). No se despliega nada.');
+  const res = new ethers.Wallet(kRes, p);
+  const opts = async (w, tx) => ({ type: 0, gasPrice: gp, gasLimit: ((await p.estimateGas({ ...tx, from: w.address })) * 13n) / 10n });
+
+  const ni = args.indexOf('--nuevo'); let addr;
+  if (ni >= 0) { addr = A(args[ni + 1] || fallo('Uso: --nuevo 0x<direccion>')); if ((await p.getCode(addr)) === '0x') fallo('No hay contrato en esa dirección.'); console.log('Usando módulo ya desplegado:', addr); }
+  else {
+    const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, dep);
+    const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo);
+    const m = await dep.sendTransaction({ ...dtx, ...(await opts(dep, dtx)) }); console.log('deploy tx', m.hash);
+    addr = (await m.wait()).contractAddress; console.log('FirstListingReward:', addr);
+  }
+  try { fs.writeFileSync('deployed-recompensa.json', JSON.stringify({ FirstListingReward: addr, presupuestoJAG: String(pres), minimoCOP: String(Number(minimo) / 100) }, null, 2)); } catch (e) { console.error('(no se pudo guardar el JSON: ' + e.message + ')'); }
+  try {
+    if ((await p.getBalance(res.address)) < ethers.parseEther('0.05')) {
+      const t = await dep.sendTransaction({ to: res.address, value: ethers.parseEther('0.1'), type: 0, gasPrice: gp, gasLimit: 21000 });
+      console.log('Gas para la Reserve (0,1 POL desde el deployer):', t.hash); await t.wait();
+    }
+    const jr = new ethers.Contract(D.JAG, jag.interface, res);
+    const d = await jr.approve.populateTransaction(addr, presupuesto);
+    const t2 = await res.sendTransaction({ ...d, ...(await opts(res, d)) }); await t2.wait();
+    console.log(`✓ La Reserve aprobó ${pres} JAG de presupuesto al módulo.`);
+    console.log('  approve vigente:', fmt(await jag.allowance(D.RESERVA, addr)), 'JAG');
+  } catch (e) { console.error('✗ Falló el approve de la Reserve (' + (e.shortMessage || e.message) + '). Repite con --nuevo ' + addr); }
+  console.log('\nDirección del módulo:', addr);
+})().catch((e) => fallo(e.shortMessage || e.message));
