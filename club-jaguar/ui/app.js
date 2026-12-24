@@ -77,17 +77,24 @@ async function enviar(calls, A = ACC) {
   const prio = prio0 > 30_000_000_000n ? prio0 : 30_000_000_000n;
   const maxFee = BigInt(await rpc('eth_gasPrice', [])) * 2n + prio;
   const initCode = nuevo ? C.FACTORY + iface.fac.encodeFunctionData('createAccount', [pubBytes(BigInt(A.qx), BigInt(A.qy)), saltDe(A.credentialId)]).slice(2) : '0x';
-  const g = { call: 500000n, ver: 1200000n, pre: 150000n, pmVer: 600000n, pmPost: 200000n };
-  const pmAndData = C.PAYMASTER + hex16(g.pmVer) + hex16(g.pmPost) + C.PAYMASTER_DATA.slice(2);
-  const packed = [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData, '0x'];
-  const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
-  const signature = await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID);
-  const op = { sender: A.address, nonce: ethers.toBeHex(nonce), callData,
+  let g = { call: 500000n, ver: nuevo ? 3000000n : 1200000n, pre: 150000n, pmVer: 600000n, pmPost: 200000n };
+  const pmAndData = () => C.PAYMASTER + hex16(g.pmVer) + hex16(g.pmPost) + C.PAYMASTER_DATA.slice(2);
+  const armar = (signature) => ({ sender: A.address, nonce: ethers.toBeHex(nonce), callData,
     callGasLimit: ethers.toBeHex(g.call), verificationGasLimit: ethers.toBeHex(g.ver), preVerificationGas: ethers.toBeHex(g.pre),
     maxFeePerGas: ethers.toBeHex(maxFee), maxPriorityFeePerGas: ethers.toBeHex(prio),
-    paymaster: C.PAYMASTER, paymasterVerificationGasLimit: ethers.toBeHex(g.pmVer), paymasterPostOpGasLimit: ethers.toBeHex(g.pmPost), paymasterData: C.PAYMASTER_DATA, signature };
-  if (nuevo) { op.factory = initCode.slice(0, 42); op.factoryData = '0x' + initCode.slice(42); }
+    paymaster: C.PAYMASTER, paymasterVerificationGasLimit: ethers.toBeHex(g.pmVer), paymasterPostOpGasLimit: ethers.toBeHex(g.pmPost), paymasterData: C.PAYMASTER_DATA, signature,
+    ...(nuevo ? { factory: initCode.slice(0, 42), factoryData: '0x' + initCode.slice(42) } : {}) });
   const call = async (method, params) => { const r = await (await fetch(C.RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json(); if (r.error) throw new Error(r.error.message); return r.result; };
+  // Se mide el gas en vez de fijarlo (crear la cuenta cuesta mucho más que operar con ella). El contrato devuelve "firma inválida" sin revertir, así que se puede estimar con firma vacía.
+  try {
+    const e = await call('eth_estimateUserOperationGas', [armar('0x'), C.ENTRYPOINT]);
+    const m = (v, d) => (v ? (BigInt(v) * 13n) / 10n : d);
+    g = { call: m(e.callGasLimit, g.call), ver: m(e.verificationGasLimit, g.ver), pre: m(e.preVerificationGas, g.pre),
+      pmVer: m(e.paymasterVerificationGasLimit, g.pmVer), pmPost: m(e.paymasterPostOpGasLimit, g.pmPost) };
+  } catch (err) { if (/AA\d\d|revert/i.test(String(err.message))) throw err; /* bundler sin estimación: se usan los límites fijos */ }
+  const packed = [A.address, nonce, initCode, callData, '0x' + hex16(g.ver) + hex16(g.call), g.pre, '0x' + hex16(prio) + hex16(maxFee), pmAndData(), '0x'];
+  const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
+  const op = armar(await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID));
   const h = await call('eth_sendUserOperation', [op, C.ENTRYPOINT]);
   for (let i = 0; i < 36; i++) { await new Promise((r) => setTimeout(r, 5000)); // ≤12 consultas/min: el bundler público limita a 20/min por IP
     const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
