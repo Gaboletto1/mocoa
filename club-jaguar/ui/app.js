@@ -15,7 +15,7 @@ const ABI = {
   reg: ['function setGuardians(address[],uint8)', 'function guardiansOf(address) view returns (address[],uint8)'],
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
-  rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function quote() view returns (uint256)'],
+  rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
   mk: ['function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
@@ -252,6 +252,19 @@ async function mercado() {
   for (let id = n - 1; id >= 0 && hay < 30; id--) {
     const [l, b] = await Promise.all([rd(C.MARKET, 'mk', 'listings', [id]), rd(C.MARKET, 'mk', 'purchases', [id])]);
     const comprador = String(b[0]), mio = ACC && comprador.toLowerCase() === ACC.address.toLowerCase(), libre = comprador === ethers.ZeroAddress;
+    if (!libre && !mio && ACC && C.REWARD && String(l.seller).toLowerCase() === ACC.address.toLowerCase()) {
+      // Venta mía ya cobrada: premio por primera venta (solo si el módulo confirma que se puede pagar).
+      let puede = false; try { puede = await rd(C.REWARD, 'rw', 'puedeReclamarVenta', [id, ACC.address]); } catch { /* sin premio */ }
+      if (puede) {
+        hay++; const d = document.createElement('div'); d.className = 'card';
+        const h = document.createElement('b'); h.textContent = leerMeta(l.metadataURI).titulo || `Publicación ${id}`;
+        const p = document.createElement('p'); p.textContent = `Vendiste por primera vez. Tienes un premio de $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG.`;
+        const x = document.createElement('button'); x.textContent = 'Reclamar mi premio por vender';
+        x.onclick = () => accion('Reclamando tu premio', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimSale', [id]) }]))();
+        d.append(h, p, x); cont.append(d);
+      }
+      continue;
+    }
     if (!libre && !mio) continue;
     if (libre && !l.active) continue;
     hay++;

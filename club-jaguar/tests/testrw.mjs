@@ -17,7 +17,8 @@ const call = async (n,to,c,f,a=[]) => { const r = await evm.runCall({ to, caller
 let p=0,f=0; const t=(n,c)=>{c?p++:f++; console.log(c?'OK   ':'FALLA', n)};
 const E18=10n**18n, MIN = 100_000n; // anuncio mínimo $1.000 COP
 const tok = await dep('PTok'), mk = await dep('RMarket'), kyc = await dep('RKyc'), pr = await dep('RPrice');
-const rw = await dep('FirstListingReward',[S(mk),S(kyc),S(tok),S(pr),S(RES),MIN,S(OWN)]);
+const es = await dep('REscrow'), rt = await dep('RRetract');
+const rw = await dep('FirstListingReward',[S(mk),S(kyc),S(tok),S(pr),S(RES),MIN,S(OWN),S(es),S(rt)]);
 await call('RPrice',pr,OWN,'set',[14716n]);
 await call('PTok',tok,OWN,'mint',[S(RES), 100_000n*E18]);
 for (const a of [ANA,BOB]) await call('RKyc',kyc,OWN,'set',[S(a),true]);
@@ -64,4 +65,40 @@ await call('RPrice',pr,OWN,'set',[0n]);
 t('precio cero revierte (R4)', (await call('FirstListingReward',rw,CAR,'claim',[6])).why==='R4');
 await call('RPrice',pr,OWN,'set',[100n]); // $1 COP por JAG -> 50.000 JAG, sobre el tope
 t('si el JAG se desplomara, el tope de 1.000 JAG frena el pago (R4)', (await call('FirstListingReward',rw,CAR,'claim',[6])).why==='R4');
+// ---- premio por primera venta ----
+await call('PTok',tok,RES,'approve',[S(rw), 100_000n*E18]); await call('RPrice',pr,OWN,'set',[14716n]);
+const S2 = async (ln,buyer,tx) => call('RMarket',mk,OWN,'setPurchase',[ln,S(buyer),tx]);
+const V = async (ln,who) => (await call('FirstListingReward',rw,OWN,'puedeReclamarVenta',[ln,S(who)])).ret[0];
+const CS = (ln,who) => call('FirstListingReward',rw,who,'claimSale',[ln]);
+const bal = async a => (await call('PTok',tok,OWN,'balanceOf',[S(a)])).ret[0];
+// Ana2 sigue con la cédula de Ana (111): su cédula aún no ha cobrado premio por venta
+// listing 5 es de ANA2 ($12.000): compra de BOB
+await S2(5,BOB,10n);
+t('sin escrow Confirmed no paga (V3)', (await CS(5,ANA2)).why==='V3');
+await call('REscrow',es,OWN,'set',[10n,7]); // Held
+t('Held (ventana de retracto abierta) no paga (V3)', (await CS(5,ANA2)).why==='V3');
+await call('REscrow',es,OWN,'set',[10n,2]); await call('RRetract',rt,OWN,'set',[10n,'0x'+'00'.repeat(32),true,1]); // Confirmed pero fase Retractable con retracto permitido
+t('Confirmed con fase Retractable y retracto permitido no paga (V5)', (await CS(5,ANA2)).why==='V5');
+await call('RRetract',rt,OWN,'set',[10n,H('devolucion'),true,5]); // Closed tras retracto (devuelta)
+t('venta devuelta por retracto no paga (V4)', (await CS(5,ANA2)).why==='V4');
+await call('RRetract',rt,OWN,'set',[10n,'0x'+'00'.repeat(32),true,5]); // Closed, cobró el vendedor
+t('quien no es el vendedor no cobra (V1)', (await CS(5,BOB)).why==='V1');
+await S2(5,ANA2,10n);
+t('autocompra: comprador = vendedor misma cédula (V7)', (await CS(5,ANA2)).why==='V7');
+await S2(5,BOB,10n);
+t('puedeReclamarVenta true', (await V(5,ANA2))===true);
+const b0 = await bal(ANA2), q0 = 5_000_000n*E18/14716n;
+t('vendedor cobra el premio de la primera venta', (await CS(5,ANA2)).ok && (await bal(ANA2))-b0===q0);
+t('no cobra dos veces la misma cédula (V6)', (await CS(5,ANA2)).why==='V6');
+// misma cédula otra wallet vendedora
+await call('RKyc',kyc,OWN,'set',[S(CAR),true]); await call('FirstListingReward',rw,OWN,'registrar',[S(CAR),H('111')]);
+await call('RMarket',mk,OWN,'add',[S(CAR),1_200_000n]); await S2(7,BOB,11n); await call('REscrow',es,OWN,'set',[11n,2]); await call('RRetract',rt,OWN,'set',[11n,'0x'+'00'.repeat(32),false,1]);
+t('misma cédula del vendedor en otra wallet no cobra venta (V6)', (await CS(7,CAR)).why==='V6');
+// comprador sin cédula registrada
+const DAN = A(8); await call('RKyc',kyc,OWN,'set',[S(DAN),true]); await call('FirstListingReward',rw,OWN,'registrar',[S(DAN),H('888')]);
+await call('RMarket',mk,OWN,'add',[S(DAN),1_200_000n]); await S2(8,A(9),12n); await call('REscrow',es,OWN,'set',[12n,2]); await call('RRetract',rt,OWN,'set',[12n,'0x'+'00'.repeat(32),false,1]);
+t('comprador sin cédula registrada no cuenta (V7)', (await CS(8,DAN)).why==='V7');
+await S2(8,BOB,12n);
+t('venta pagada directo (sin derecho de retracto) cuenta', (await CS(8,DAN)).ok);
+await call('RMarket',mk,OWN,'add',[S(DAN),50_000n]); await S2(9,BOB,13n);
 console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);

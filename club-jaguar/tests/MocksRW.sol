@@ -6,6 +6,9 @@ contract RMarket {
     function add(address s,uint256 p) external { ls.push(L(s,p,true,false)); }
     function setActive(uint256 i,bool a) external { ls[i].active=a; }
     function setSold(uint256 i,bool v) external { ls[i].sold=v; }
+    mapping(uint256=>address) public buyerOf; mapping(uint256=>uint256) public txOf;
+    function setPurchase(uint256 i,address b,uint256 tx_) external { buyerOf[i]=b; txOf[i]=tx_; }
+    function purchases(uint256 i) external view returns (address,uint256,bool,uint256) { return (buyerOf[i],txOf[i],false,0); }
     function listings(uint256 i) external view returns (address,uint256,uint8,uint8,uint8,uint256,bool,bool,bool,string memory) {
         L storage l = ls[i]; return (l.seller,l.price,1,0,0,0,false,l.active,l.sold,"");
     }
@@ -19,4 +22,15 @@ contract RPrice {
     uint256 public r;
     function set(uint256 v) external { r=v; }
     function getJAGPrice() external view returns (uint256,uint256,uint256,uint256,uint256) { return (r,0,0,0,0); }
+}
+
+contract REscrow {
+    mapping(uint256=>uint8) public st;
+    function set(uint256 t,uint8 s) external { st[t]=s; }
+    function getCore(uint256 t) external view returns (address a,address b,address c,uint256 d,uint256 e,uint256 f,uint256 g,uint256 h,uint8 s,uint8 k) { s = st[t]; }
+}
+contract RRetract {
+    mapping(uint256=>bytes32) public retractTerms; mapping(uint256=>bool) public allowed; mapping(uint256=>uint8) public phase;
+    function set(uint256 t,bytes32 h,bool a,uint8 ph) external { retractTerms[t]=h; allowed[t]=a; phase[t]=ph; }
+    function terms(uint256 t) external view returns (uint8 c,bool a,uint256 d,uint256 e,uint256 f,uint256 g,uint256 h,uint8 ph) { a = allowed[t]; ph = phase[t]; }
 }

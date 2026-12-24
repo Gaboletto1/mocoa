@@ -15,6 +15,16 @@ interface IMarketV6 {
         address seller, uint256 priceCOPCents, uint8 kycLevelRequired, uint8 category, uint8 condition,
         uint256 extendedWarrantyDays, bool requiresWarning, bool active, bool sold, string memory metadataURI);
 }
+interface IMarketPur {
+    function purchases(uint256 listingId) external view returns (address buyer, uint256 escrowTxId, bool claimed, uint256 priceJAG);
+}
+interface IEscrowSt {
+    function getCore(uint256 txId) external view returns (address, address, address, uint256, uint256, uint256, uint256, uint256, uint8 status, uint8);
+}
+interface IRetractSt {
+    function terms(uint256 txId) external view returns (uint8, bool retractAllowed, uint256, uint256, uint256, uint256, uint256, uint8 phase);
+    function retractTerms(uint256 txId) external view returns (bytes32);
+}
 interface IKyc { function hasLevel(address wallet, uint8 required) external view returns (bool); }
 interface IPrices { function getJAGPrice() external view returns (uint256 priceCOPCents, uint256, uint256, uint256, uint256); }
 interface IJagToken { function transferFrom(address from, address to, uint256 amount) external returns (bool); }
@@ -31,16 +41,21 @@ contract FirstListingReward {
     uint256 public constant MAX_REWARD_JAG   = 1_000 ether; // tope duro por reclamo si el precio del JAG se desplomara
     uint256 public constant RATE_SCALE_NOTE  = 1;           // getJAGPrice()[0] viene en centavos de peso por JAG (14716 = $147,16)
 
+    IEscrowSt  public immutable escrow;   // para leer el estado de la venta
+    IRetractSt public immutable retract;  // para saber si la venta se devolvió por retracto
+    mapping(bytes32 => bool)    public docSaleUsed; // la cédula ya cobró su premio por primera venta
     address   public immutable compliance;          // quien registra la cédula de cada wallet (la misma que otorga el KYC)
     mapping(address => bytes32) public docOf;      // wallet -> hash de la cédula
     mapping(bytes32 => bool)    public docUsed;    // la cédula ya cobró su recompensa
 
+    event SaleRewarded(address indexed seller, uint256 indexed listingId, uint256 jagAmount, uint256 rateCopCents);
     event DocRegistered(address indexed wallet, bytes32 indexed docHash);
 
     event Rewarded(address indexed clubber, uint256 indexed listingId, uint256 jagAmount, uint256 rateCopCents);
 
-    constructor(address _market, address _kyc, address _jag, address _prices, address _reserve, uint256 _minListingCopCents, address _compliance) {
-        require(_market != address(0) && _kyc != address(0) && _jag != address(0) && _prices != address(0) && _reserve != address(0) && _compliance != address(0), "R0");
+    constructor(address _market, address _kyc, address _jag, address _prices, address _reserve, uint256 _minListingCopCents, address _compliance, address _escrow, address _retract) {
+        require(_market != address(0) && _kyc != address(0) && _jag != address(0) && _prices != address(0) && _reserve != address(0) && _compliance != address(0) && _escrow != address(0) && _retract != address(0), "R0");
+        escrow = IEscrowSt(_escrow); retract = IRetractSt(_retract);
         compliance = _compliance;
         market = IMarketV6(_market); kyc = IKyc(_kyc); jag = IJagToken(_jag); prices = IPrices(_prices);
         reserve = _reserve; minListingCopCents = _minListingCopCents;
@@ -87,5 +102,41 @@ contract FirstListingReward {
         require(jag.transferFrom(reserve, msg.sender, amount), "R6");
         (uint256 rate,,,,) = prices.getJAGPrice();
         emit Rewarded(msg.sender, listingId, amount, rate);
+    }
+
+    // ---- Premio por primera venta ----
+
+    /// @dev 0 = se puede pagar. Una venta cuenta cuando el vendedor ya cobró de verdad: Escrow en Confirmed, sin retracto
+    ///      ejercido (retractTerms vacío; retract() lo escribe y nunca se borra) y, si hubo ventana de retracto, ya cerrada.
+    function _ventaCodigo(uint256 listingId, address who) internal view returns (uint8) {
+        (address seller, uint256 priceCop,,,,,,,,) = market.listings(listingId);
+        if (seller != who) return 1;
+        (address buyer, uint256 txId,,) = IMarketPur(address(market)).purchases(listingId);
+        if (buyer == address(0)) return 2;
+        (,,,,,,,, uint8 st,) = escrow.getCore(txId);
+        if (st != 2) return 3;
+        if (retract.retractTerms(txId) != bytes32(0)) return 4;
+        (, bool allowed,,,,,, uint8 phase) = retract.terms(txId);
+        if (!(phase == 5 || (phase == 1 && !allowed))) return 5; // Closed, o Retractable sin derecho de retracto (se pagó directo)
+        bytes32 ds = docOf[seller];
+        if (ds == bytes32(0) || docSaleUsed[ds]) return 6;
+        bytes32 db = docOf[buyer];
+        if (db == bytes32(0) || db == ds) return 7; // el comprador debe ser otra persona, con cédula registrada
+        if (priceCop < minListingCopCents) return 8;
+        if (!kyc.hasLevel(seller, 1)) return 9;
+        return 0;
+    }
+
+    function puedeReclamarVenta(uint256 listingId, address who) external view returns (bool) { return _ventaCodigo(listingId, who) == 0; }
+
+    /// @notice El vendedor reclama su premio por la primera venta ya cobrada. Una vez por cédula.
+    function claimSale(uint256 listingId) external returns (uint256 amount) {
+        uint8 c = _ventaCodigo(listingId, msg.sender);
+        if (c != 0) revert(string(abi.encodePacked("V", bytes1(uint8(48) + c))));
+        amount = quote();
+        docSaleUsed[docOf[msg.sender]] = true;
+        require(jag.transferFrom(reserve, msg.sender, amount), "R6");
+        (uint256 rate,,,,) = prices.getJAGPrice();
+        emit SaleRewarded(msg.sender, listingId, amount, rate);
     }
 }

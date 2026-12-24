@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación) y le da su presupuesto desde la Reserve.
+// Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación y por la primera venta, una vez por cédula) y le da su presupuesto desde la Reserve.
 // Ejecutar en ~/mocoa-deploy (usa su .env). Sin --ejecutar: compila, lee precio y saldos, y muestra el plan sin enviar nada.
 //   node recompensa.js                                   simulación
 //   node recompensa.js --ejecutar --presupuesto 20000    (o --presupuesto reserva = mientras haya JAG en la Reserve) despliega y la Reserve aprueba 20.000 JAG de presupuesto
@@ -17,7 +17,7 @@ const A = (s) => ethers.getAddress(s.toLowerCase());
 const D = {
   MARKET: A('0x6721171be0f90eA6BFd74837787327eF810775D3'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
-  RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'), DEPLOYER: A('0xAabd0aeBA6249fca5E398073791624EAF881Ef0E'),
+  RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'), ESCROW: A('0x5149e014810c38883B436F54507C5D839634ffA4'), RETRACT: A('0xb1126AeadbB6dDefC77648f22d9788b4305df032'), DEPLOYER: A('0xAabd0aeBA6249fca5E398073791624EAF881Ef0E'),
 };
 const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { maximumFractionDigits: 2 });
@@ -66,7 +66,7 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
   if (ni >= 0) { addr = A(args[ni + 1] || fallo('Uso: --nuevo 0x<direccion>')); if ((await p.getCode(addr)) === '0x') fallo('No hay contrato en esa dirección.'); console.log('Usando módulo ya desplegado:', addr); }
   else {
     const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, dep);
-    const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo, D.DEPLOYER);
+    const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo, D.DEPLOYER, D.ESCROW, D.RETRACT);
     const m = await dep.sendTransaction({ ...dtx, ...(await opts(dep, dtx)) }); console.log('deploy tx', m.hash);
     addr = (await m.wait()).contractAddress; console.log('FirstListingReward:', addr);
   }
