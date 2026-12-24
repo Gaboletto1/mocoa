@@ -7,7 +7,7 @@ const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } cat
 
 const ABI = {
   pr: ['function getJAGPrice() view returns (uint256,uint256,uint256,uint256,uint256)'],
-  jag: ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
+  jag: ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)', 'function approve(address,uint256) returns (bool)', 'function transfer(address,uint256) returns (bool)'],
   kyc: ['function getLevel(address) view returns (uint8)'],
   wm: ['function canClaim(address) view returns (bool)', 'function claimed(address) view returns (bool)', 'function welcome(address referrer)'],
   fac: ['function createAccount(bytes,bytes32) returns (address)', 'function getAddress(bytes,bytes32) view returns (address)'],
@@ -196,6 +196,17 @@ async function premioDisponible() {
     return puede && alw >= q && bal >= q ? q : null; // hay premio mientras la Reserve tenga con qué pagarlo
   } catch { return null; }
 }
+const enviarJag = async () => {
+  const para = $('e-para').value.trim(), txt = $('e-monto').value.trim().replace(',', '.');
+  if (!ethers.isAddress(para)) { aviso('La dirección de destino no es válida.', 'error'); return; }
+  if (para.toLowerCase() === ACC.address.toLowerCase()) { aviso('No puedes enviarte JAG a ti mismo.', 'error'); return; }
+  let monto; try { monto = ethers.parseUnits(txt, 18); } catch { aviso('Escribe una cantidad válida de JAG.', 'error'); return; }
+  if (monto <= 0n) { aviso('La cantidad debe ser mayor que cero.', 'error'); return; }
+  const saldo = await rd(C.JAG, 'jag', 'balanceOf', [ACC.address]);
+  if (monto > saldo) { aviso(`Solo tienes ${fmt(saldo)} JAG.`, 'error'); return; }
+  if (!confirm(`Vas a enviar ${fmt(monto)} JAG a ${para}.\n\nEs una transferencia directa: no tiene garantía ni retracto y no se puede deshacer. Si es una compra, usa el Mercado.\n\n¿Confirmas?`)) return;
+  await accion('Enviando tus JAG', async () => { await enviar([{ to: C.JAG, data: iface.jag.encodeFunctionData('transfer', [para, monto]) }]); $('e-monto').value = ''; })();
+};
 async function pintarInvitacion() {
   if (!ACC || !C.REF_REGISTRO) return;
   $('i-enlace').value = location.origin + location.pathname + '?ref=' + ACC.address;
@@ -394,7 +405,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
+  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();
