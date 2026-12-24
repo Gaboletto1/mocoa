@@ -75,7 +75,7 @@ async function enviar(calls, A = ACC) {
     : iface.acc.encodeFunctionData('executeBatch', [calls.map((c) => c.to), calls.map(() => 0), calls.map((c) => c.data)]);
   const prio0 = BigInt(await rpc('eth_maxPriorityFeePerGas', []).catch(() => '0x0'));
   const prio = prio0 > 30_000_000_000n ? prio0 : 30_000_000_000n;
-  const maxFee = BigInt(await rpc('eth_gasPrice', [])) * 2n + prio;
+  const maxFee = (BigInt(await rpc('eth_gasPrice', [])) * 125n) / 100n + prio; // margen de 25 %: el depósito del paymaster debe cubrir gas × maxFee antes de ejecutar
   const initCode = nuevo ? C.FACTORY + iface.fac.encodeFunctionData('createAccount', [pubBytes(BigInt(A.qx), BigInt(A.qy)), saltDe(A.credentialId)]).slice(2) : '0x';
   let g = { call: 500000n, ver: nuevo ? 3000000n : 1200000n, pre: 150000n, pmVer: 600000n, pmPost: 200000n };
   const pmAndData = () => C.PAYMASTER + hex16(g.pmVer) + hex16(g.pmPost) + C.PAYMASTER_DATA.slice(2);
