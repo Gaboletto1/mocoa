@@ -19,18 +19,18 @@ small{opacity:.75;word-break:break-all}
 <section id="con-cuenta" hidden>
   <div id="alerta" class="aviso error" hidden><b>Alguien pidió recuperar tu cuenta en otro dispositivo.</b><br>Si no fuiste tú, cancélalo ahora.<br><button id="b-cancelar">Cancelar la recuperación</button></div>
   <div id="g-aprobar" class="card" hidden><b>Piden tu ayuda para recuperar una cuenta</b><p><small id="g-quien"></small></p><p>Aprueba solo si hablaste con esa persona y confirmaste que es ella.</p><button id="b-aprobar">Sí, es ella: aprobar</button></div>
-  <div class="card"><small>Tu cuenta</small><br><small id="dir"></small><h2 id="saldo">—</h2><p id="paso"></p>
+  <div class="card"><small>Tu cuenta</small><br><small id="dir"></small><h2 id="saldo">—</h2><small id="saldo-cop"></small><p id="paso"></p>
     <button id="b-verificar" hidden>Pedir verificación</button><button id="b-reclamar" hidden>Reclamar mi JAG de bienvenida</button></div>
   <h2>Mercado</h2><div id="lista"></div>
   <section id="vender" hidden><h2>Publicar</h2><div class="card">
     <input id="p-titulo" placeholder="¿Qué ofreces?"><textarea id="p-desc" rows="2" placeholder="Descripción"></textarea>
     <input id="p-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Precio en pesos (COP)"><small id="p-eq"></small>
-    <input id="p-precio" readonly placeholder="Equivale hoy a (JAG). Se recalcula al comprar">
+    <small id="p-precio"></small>
     <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="5,3">Servicio</option><option value="6,3">Experiencia</option></select>
     <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button></div></section>
   <h2>Mis guardianes</h2><div class="card"><small>Personas de confianza (con cuenta en Club Jaguar) que pueden ayudarte a recuperar tu cuenta si pierdes el teléfono. Mínimo 3, aprueban 2.</small>
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=6"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=7"></script>
 </body></html>

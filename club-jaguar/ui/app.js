@@ -198,7 +198,7 @@ async function cargarTasa() {
     const t = Number(r[0]) / 100;
     if (t >= 1 && t <= 100000) TASA = t; // si el número no tiene sentido, no se usa
   } catch { /* sin tasa: el formulario sigue funcionando en JAG */ }
-  actualizarEquivalencia();
+  actualizarEquivalencia(); deCopAJag(); pintarSaldo();
   if (TASA) mercado().catch(() => {});
 }
 const cop = (n) => '$' + Math.round(n).toLocaleString('es-CO');
@@ -206,7 +206,13 @@ function actualizarEquivalencia() {
   const eq = $('p-eq'); if (!eq) return;
   eq.textContent = TASA ? `1 JAG ≈ ${cop(TASA)} COP (precio del protocolo en este momento)` : '';
 }
-function deCopAJag() { if (!TASA) return; const v = Number($('p-cop').value); $('p-precio').value = v > 0 ? (v / TASA).toFixed(4) : ''; }
+function deCopAJag() { const v = Number($('p-cop').value); $('p-precio').textContent = TASA && v > 0 ? `Equivale hoy a ${(v / TASA).toLocaleString('es-CO', { maximumFractionDigits: 2 })} JAG. Se recalcula al comprar.` : ''; }
+let SALDO = null; // saldo de JAG de la cuenta (wei)
+function pintarSaldo() {
+  if (SALDO === null) return;
+  $('saldo').textContent = fmt(SALDO) + ' JAG';
+  $('saldo-cop').textContent = TASA ? '≈ ' + cop(Number(ethers.formatUnits(SALDO, 18)) * TASA) + ' COP' : '';
+}
 async function mercado() {
   const cont = $('lista'); cont.textContent = 'Cargando…';
   const n = Number(await rd(C.MARKET, 'mk', 'listingCount'));
@@ -239,7 +245,7 @@ async function pintar() {
   $('dir').textContent = ACC.address;
   try {
     const [bal, nivel, ya] = await Promise.all([rd(C.JAG, 'jag', 'balanceOf', [ACC.address]), rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [ACC.address]), rd(C.WELCOME, 'wm', 'claimed', [ACC.address])]);
-    $('saldo').textContent = fmt(bal) + ' JAG';
+    SALDO = bal; pintarSaldo();
     $('paso').textContent = ya ? '' : Number(nivel) < 1 ? 'Primero verifica tu identidad para recibir tu JAG de bienvenida.' : 'Ya puedes reclamar tu JAG de bienvenida.';
     $('b-verificar').hidden = ya || Number(nivel) >= 1; $('b-reclamar').hidden = ya || Number(nivel) < 1;
     $('vender').hidden = Number(nivel) < 1;
