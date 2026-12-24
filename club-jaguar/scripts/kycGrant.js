@@ -18,7 +18,7 @@ const cedula = (process.env.CED || "").trim();
 if (!cedula) { console.log("sin cedula, no se otorga nada"); process.exit(1); }
 if (!env.RPC_URL || !env.PRIVATE_KEY) { console.log("Faltan RPC_URL o PRIVATE_KEY en .env"); process.exit(1); }
 const docHash = ethers.keccak256(ethers.toUtf8Bytes(cedula + ":" + env.KYC_SECRET));
-const REWARD = "0xEc2eD1ede72c51537720236C55DDd3062665a117"; // FirstListingReward (premios por primera publicación y venta)
+const REWARD = "0xf2670fA54CfEFD5278568EE817ae192b55384E8B"; // FirstListingReward (premios por primera publicación y venta)
 
 (async () => {
   const p = new ethers.JsonRpcProvider(env.RPC_URL, 137, { staticNetwork: true });
