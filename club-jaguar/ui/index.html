@@ -28,7 +28,7 @@ small{opacity:.75;word-break:break-all}
     <input id="p-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Precio en pesos (COP)"><small id="p-eq"></small>
     <small id="p-precio"></small>
     <input id="p-cantidad" type="number" inputmode="numeric" min="1" max="10000" value="1" placeholder="Cantidad disponible">
-    <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="0,2">Producto reacondicionado</option><option value="1,0">Perecedero (alimentos, flores)</option><option value="2,0">Hecho a la medida</option><option value="3,0">Digital sellado</option><option value="4,0">Suscripción o periódico</option><option value="5,3">Servicio</option><option value="6,3">Experiencia</option></select><small id="p-nota"></small>
+    <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="0,2">Producto reacondicionado</option><option value="1,0">Perecedero (alimentos, flores)</option><option value="2,0">Hecho a la medida</option><option value="3,0">Digital sellado</option><option value="4,0">Suscripción o periódico</option><option value="5,3">Servicio</option><option value="5,3,1">Servicio digital</option><option value="6,3">Experiencia</option></select><small id="p-nota"></small>
     <input id="p-ubicacion" placeholder="Ubicación (ciudad y barrio) donde está o se entrega">
     <textarea id="p-defectos" rows="2" placeholder="Defectos conocidos (si hay)"></textarea>
     <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button><button id="b-plantilla">Guardar como plantilla</button></div></section>
@@ -36,5 +36,5 @@ small{opacity:.75;word-break:break-all}
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=18"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=19"></script>
 </body></html>

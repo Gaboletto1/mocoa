@@ -142,6 +142,7 @@ const publicar = accion('Publicando', async () => {
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
   const defectos = $('p-defectos').value.trim(); if (defectos) meta.defectos = defectos;
   const ubic = $('p-ubicacion').value.trim(); if (ubic) meta.ubicacion = ubic;
+  if (t[2] === 1) meta.digital = true; // etiqueta informativa: el contrato lo trata como Servicio
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const cantidad = Math.round(Number($('p-cantidad').value || 1));
   if (!(cantidad >= 1 && cantidad <= 10000)) throw new Error('La cantidad debe estar entre 1 y 10.000');
@@ -329,7 +330,7 @@ async function mercado() {
     const m = leerMeta(l.metadataURI);
     let precio = cop(Number(l.priceCOPCents) / 100) + ' COP';
     if (disponible) { try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ } }
-    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + (m.ubicacion ? ' · 📍 ' + m.ubicacion : '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
+    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + (m.digital ? ' · 💻 Servicio digital' : '') + (m.ubicacion ? ' · 📍 ' + m.ubicacion : '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
     if (ACC) {
       if (mio) {
         boton(d, 'Editar', () => {
