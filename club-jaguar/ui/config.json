@@ -14,11 +14,12 @@
   "PAYMASTER_DATA": "0x",
   "JAG": "0x3f216063e9EF667583fb4eA8A9677d6e532ebB94",
   "WELCOME": "0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4",
-  "MARKET": "0xa87BA25e322D64A3889abA15Feb26e7861716939",
+  "MARKET": "0x6721171be0f90eA6BFd74837787327eF810775D3",
   "REF_DEFECTO": "0xec6d6A90733A07E5e8c537380ACB328319Db8563",
   "WHATSAPP": "573227617887",
   "FEE_ARB_BPS": 300,
   "ENTREGA_SEG": 604800,
   "RETRACTO_CID": "bafkreigkdzacownwrba7c2ank6odrp4kag4j3hwmubb7wqoov5t3ckxc4y",
-  "RETRACTO_TEXTO": "Ejerzo el derecho de retracto previsto en el artículo 47 de la Ley 1480 de 2011 sobre el precio del bien. Reconozco que la comisión del protocolo corresponde a un servicio de intermediación y ejecución automatizada del pago efectivamente prestado, y que asumo los costos de transporte de la devolución."
+  "RETRACTO_TEXTO": "Ejerzo el derecho de retracto previsto en el artículo 47 de la Ley 1480 de 2011 sobre el precio del bien. Reconozco que la comisión del protocolo corresponde a un servicio de intermediación y ejecución automatizada del pago efectivamente prestado, y que asumo los costos de transporte de la devolución.",
+  "PRICE_REGISTRY": "0x519EB5229868D133450E89E6E0b6A3ae150B1713"
 }

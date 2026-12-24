@@ -6,6 +6,7 @@ let C, ACC = null, provider;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } } };
 
 const ABI = {
+  pr: ['function getJAGPrice() view returns (uint256,uint256,uint256,uint256,uint256)'],
   jag: ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
   kyc: ['function getLevel(address) view returns (uint8)'],
   wm: ['function canClaim(address) view returns (bool)', 'function claimed(address) view returns (bool)', 'function welcome(address referrer)'],
@@ -14,11 +15,13 @@ const ABI = {
   reg: ['function setGuardians(address[],uint8)', 'function guardiansOf(address) view returns (address[],uint8)'],
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
-  mk: ['function createListing(uint256 priceJAG,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
-    'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds) returns (uint256)',
+  mk: ['function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
+    'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
+    'function quote(uint256) view returns (uint256)',
+    'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,bool sold,string metadataURI)',
     'function confirmReceipt(uint256)', 'function claimItem(uint256)', 'function acknowledgeWarning(uint256)',
     'function listingCount() view returns (uint256)', 'function uri(uint256) view returns (string)',
-    'function purchases(uint256) view returns (address buyer)'],
+    'function purchases(uint256) view returns (address buyer,uint256 escrowTxId,bool claimed,uint256 priceJAG)'],
 };
 const iface = Object.fromEntries(Object.entries(ABI).map(([k, v]) => [k, new ethers.Interface(v)]));
 
@@ -119,20 +122,22 @@ const reclamar = accion('Reclamando tu bienvenida', async () => {
 });
 const publicar = accion('Publicando', async () => {
   const t = $('p-tipo').value.split(',').map(Number); // [categoría, condición]
-  const precio = ethers.parseUnits($('p-precio').value || '0', 18);
-  const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), precioJAG: $('p-precio').value };
-  if (!meta.titulo || precio <= 0n) throw new Error('Pon un título y un precio');
+  const pesos = Math.round(Number($('p-cop').value || 0));
+  const centavos = BigInt(pesos) * 100n; // el anuncio queda en pesos; los JAG se calculan al comprar
+  const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
+  if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const uri = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
-  await enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [precio, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }]);
+  await enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [centavos, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }]);
 });
-async function comprar(id, precio) {
-  const fee = (precio * BigInt(C.FEE_ARB_BPS)) / 10000n;
-  const tope = precio + fee + (precio * 6n) / 100n; // precio + arbitraje + cadena de referidos (máx. ~5%)
+async function comprar(id) {
+  const q = await rd(C.MARKET, 'mk', 'quote', [id]); // JAG que cuesta hoy, según el protocolo
+  const maxPrecio = (q * 102n) / 100n; // tope del comprador: hasta 2 % más si el precio se mueve antes de confirmar
+  const tope = maxPrecio + (maxPrecio * BigInt(C.FEE_ARB_BPS)) / 10000n + (maxPrecio * 6n) / 100n; // + arbitraje + cadena de referidos (máx. ~5 %)
   const manifestacion = C.RETRACTO_CID ? `ipfs://${C.RETRACTO_CID}` : null;
-  if (!confirm(`Vas a pagar hasta ${fmt(tope)} JAG (precio + arbitraje + referidos).` + (manifestacion ? '' : '\nAviso: el texto de retracto aún no está publicado.') + '\n¿Confirmas?')) return;
+  if (!confirm(`Hoy cuesta ${fmt(q)} JAG (el precio está fijado en pesos). Pagarás como máximo ${fmt(tope)} JAG con arbitraje y referidos.` + (manifestacion ? '' : '\nAviso: el texto de retracto aún no está publicado.') + '\n¿Confirmas?')) return;
   await accion('Comprando', async () => enviar([
     { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.MARKET, tope]) },
-    { to: C.MARKET, data: iface.mk.encodeFunctionData('purchase', [id, C.FEE_ARB_BPS, C.ENTREGA_SEG]) }]))();
+    { to: C.MARKET, data: iface.mk.encodeFunctionData('purchase', [id, C.FEE_ARB_BPS, C.ENTREGA_SEG, maxPrecio]) }]))();
 }
 const confirmar = (id) => accion('Confirmando recibido', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('confirmReceipt', [id]) }]))();
 const reclamarItem = (id) => accion('Reclamando tu compra', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('claimItem', [id]) }]))();
@@ -184,21 +189,45 @@ async function pintarAlertas() {
 
 // ── Pantalla ──
 const leerMeta = (u) => { try { return JSON.parse(decodeURIComponent(escape(atob(u.split(',')[1])))); } catch { return {}; } };
+
+// ── Precio en pesos ↔ JAG (el vendedor decide; la pantalla solo ayuda a convertir) ──
+let TASA = null; // pesos colombianos por 1 JAG, leída del PriceRegistry (getJAGPrice()[0] viene en centavos de peso: 14716 = $147,16)
+async function cargarTasa() {
+  try {
+    const r = await rd(C.PRICE_REGISTRY, 'pr', 'getJAGPrice');
+    const t = Number(r[0]) / 100;
+    if (t >= 1 && t <= 100000) TASA = t; // si el número no tiene sentido, no se usa
+  } catch { /* sin tasa: el formulario sigue funcionando en JAG */ }
+  actualizarEquivalencia();
+  if (TASA) mercado().catch(() => {});
+}
+const cop = (n) => '$' + Math.round(n).toLocaleString('es-CO');
+function actualizarEquivalencia() {
+  const eq = $('p-eq'); if (!eq) return;
+  eq.textContent = TASA ? `1 JAG ≈ ${cop(TASA)} COP (precio del protocolo en este momento)` : '';
+}
+function deCopAJag() { if (!TASA) return; const v = Number($('p-cop').value); $('p-precio').value = v > 0 ? (v / TASA).toFixed(4) : ''; }
 async function mercado() {
   const cont = $('lista'); cont.textContent = 'Cargando…';
   const n = Number(await rd(C.MARKET, 'mk', 'listingCount'));
   cont.textContent = ''; let hay = 0;
   for (let id = n - 1; id >= 0 && hay < 30; id--) {
-    const [u, b] = await Promise.all([rd(C.MARKET, 'mk', 'uri', [id]), rd(C.MARKET, 'mk', 'purchases', [id]).catch(() => ethers.ZeroAddress)]);
-    const m = leerMeta(u), mio = ACC && String(b).toLowerCase() === ACC.address.toLowerCase();
-    if (b !== ethers.ZeroAddress && !mio) continue;
+    const [l, b] = await Promise.all([rd(C.MARKET, 'mk', 'listings', [id]), rd(C.MARKET, 'mk', 'purchases', [id])]);
+    const comprador = String(b[0]), mio = ACC && comprador.toLowerCase() === ACC.address.toLowerCase(), libre = comprador === ethers.ZeroAddress;
+    if (!libre && !mio) continue;
+    if (libre && !l.active) continue;
     hay++;
+    const m = leerMeta(l.metadataURI);
     const d = document.createElement('div'); d.className = 'card';
     const h = document.createElement('b'); h.textContent = m.titulo || `Publicación ${id}`;
-    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + (m.precioJAG ? ` · ${m.precioJAG} JAG` : '');
+    const pesos = Number(l.priceCOPCents) / 100;
+    let precio = cop(pesos) + ' COP';
+    if (libre) { try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ } }
+    else precio += ` · pagaste ${fmt(b.priceJAG)} JAG`;
+    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + ' · ' + precio;
     d.append(h, p);
     const btn = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
-    if (ACC) { if (b === ethers.ZeroAddress) btn('Comprar', () => comprar(id, ethers.parseUnits(m.precioJAG || '0', 18))); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
+    if (ACC) { if (libre) btn('Comprar', () => comprar(id)); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
     cont.append(d);
   }
   if (!hay) cont.textContent = 'Aún no hay publicaciones.';
@@ -221,5 +250,6 @@ async function pintar() {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
   $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar;
   $('retracto').textContent = C.RETRACTO_TEXTO;
+  $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();
 })();
