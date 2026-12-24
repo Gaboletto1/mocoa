@@ -23,14 +23,17 @@ small{opacity:.75;word-break:break-all}
     <button id="b-verificar" hidden>Pedir verificación</button><button id="b-reclamar" hidden>Reclamar mi JAG de bienvenida</button></div>
   <h2>Mercado</h2><div id="lista"></div>
   <section id="vender" hidden><h2>Publicar</h2><div class="card"><p id="premio"></p>
+    <select id="p-plantilla"></select><button id="b-plantilla-borrar" hidden>Borrar plantilla</button>
     <input id="p-titulo" placeholder="¿Qué ofreces?"><textarea id="p-desc" rows="2" placeholder="Descripción"></textarea>
     <input id="p-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Precio en pesos (COP)"><small id="p-eq"></small>
     <small id="p-precio"></small>
-    <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="5,3">Servicio</option><option value="6,3">Experiencia</option></select>
-    <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button></div></section>
+    <input id="p-cantidad" type="number" inputmode="numeric" min="1" max="10000" value="1" placeholder="Cantidad disponible">
+    <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="0,2">Producto reacondicionado</option><option value="1,0">Perecedero (alimentos, flores)</option><option value="2,0">Hecho a la medida</option><option value="3,0">Digital sellado</option><option value="4,0">Suscripción o periódico</option><option value="5,3">Servicio</option><option value="6,3">Experiencia</option></select><small id="p-nota"></small>
+    <textarea id="p-defectos" rows="2" placeholder="Defectos conocidos (si hay)"></textarea>
+    <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button><button id="b-plantilla">Guardar como plantilla</button></div></section>
   <h2>Mis guardianes</h2><div class="card"><small>Personas de confianza (con cuenta en Club Jaguar) que pueden ayudarte a recuperar tu cuenta si pierdes el teléfono. Mínimo 3, aprueban 2.</small>
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=14"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=17"></script>
 </body></html>
