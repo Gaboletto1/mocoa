@@ -13,7 +13,7 @@ const D = {
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), REF: A('0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E'),
   HOLD: A('0xb1126AeadbB6dDefC77648f22d9788b4305df032'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
 };
-const RATE_SCALE = 1000000n; // getJAGPrice().priceCOPCents viene en centavos de COP × 1e6 (se comprueba abajo)
+const RATE_SCALE = 1n; // comprobado on-chain: getJAGPrice()[0] = 14716 = 147,16 COP en centavos (escala 1)
 const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 (async () => {
   if (!process.env.RPC_URL) fallo('Falta RPC_URL en .env');
