@@ -21,6 +21,8 @@ small{opacity:.75;word-break:break-all}
   <div id="g-aprobar" class="card" hidden><b>Piden tu ayuda para recuperar una cuenta</b><p><small id="g-quien"></small></p><p>Aprueba solo si hablaste con esa persona y confirmaste que es ella.</p><button id="b-aprobar">Sí, es ella: aprobar</button></div>
   <div class="card"><small>Tu cuenta</small><br><small id="dir"></small><h2 id="saldo">—</h2><small id="saldo-cop"></small><p id="paso"></p>
     <button id="b-verificar" hidden>Pedir verificación</button><button id="b-reclamar" hidden>Reclamar mi JAG de bienvenida</button></div>
+  <h2>Invita y gana</h2><div class="card"><small>Quien se una con tu enlace queda como tu referido: ganas una parte de sus compras y ventas, sin costo para él más allá de lo que ya paga.</small>
+    <input id="i-enlace" readonly><button id="b-copiar-inv">Copiar mi enlace</button><p id="i-saldo"></p><button id="b-retirar-ref" hidden>Retirar mi saldo de referidos</button></div>
   <h2>Mercado</h2><div id="lista"></div>
   <section id="vender" hidden><h2>Publicar</h2><div class="card"><p id="premio"></p>
     <select id="p-plantilla"></select><button id="b-plantilla-borrar" hidden>Borrar plantilla</button>
@@ -36,5 +38,5 @@ small{opacity:.75;word-break:break-all}
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=20"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=21"></script>
 </body></html>
