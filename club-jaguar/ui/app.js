@@ -141,6 +141,7 @@ const publicar = accion('Publicando', async () => {
   const centavos = BigInt(pesos) * 100n; // el anuncio queda en pesos; los JAG se calculan al comprar
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
   const defectos = $('p-defectos').value.trim(); if (defectos) meta.defectos = defectos;
+  const ubic = $('p-ubicacion').value.trim(); if (ubic) meta.ubicacion = ubic;
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const cantidad = Math.round(Number($('p-cantidad').value || 1));
   if (!(cantidad >= 1 && cantidad <= 10000)) throw new Error('La cantidad debe estar entre 1 y 10.000');
@@ -170,10 +171,10 @@ function aplicarPlantilla() {
   const i = $('p-plantilla').value; $('b-plantilla-borrar').hidden = i === '';
   if (i === '') return; const x = plantillas()[Number(i)]; if (!x) return;
   $('p-titulo').value = x.titulo; $('p-desc').value = x.descripcion; $('p-cop').value = x.cop; $('p-tipo').value = x.tipo;
-  $('p-garantia').value = x.garantia; $('p-cantidad').value = x.cantidad; $('p-defectos').value = x.defectos || ''; pintarNota(); deCopAJag();
+  $('p-garantia').value = x.garantia; $('p-cantidad').value = x.cantidad; $('p-defectos').value = x.defectos || ''; $('p-ubicacion').value = x.ubicacion || ''; pintarNota(); deCopAJag();
 }
 function guardarPlantilla() {
-  const x = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), cop: $('p-cop').value, tipo: $('p-tipo').value, garantia: $('p-garantia').value, cantidad: $('p-cantidad').value, defectos: $('p-defectos').value };
+  const x = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), cop: $('p-cop').value, tipo: $('p-tipo').value, garantia: $('p-garantia').value, cantidad: $('p-cantidad').value, defectos: $('p-defectos').value, ubicacion: $('p-ubicacion').value };
   if (!x.titulo) { aviso('Pon un título para guardar la plantilla.', 'error'); return; }
   const l = plantillas().filter((y) => y.titulo !== x.titulo); l.unshift(x); store.set('mocoa.plantillas', l.slice(0, 30));
   pintarPlantillas(); $('p-plantilla').value = '0'; $('b-plantilla-borrar').hidden = false; aviso('Plantilla guardada en este dispositivo.', 'ok');
@@ -328,7 +329,7 @@ async function mercado() {
     const m = leerMeta(l.metadataURI);
     let precio = cop(Number(l.priceCOPCents) / 100) + ' COP';
     if (disponible) { try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ } }
-    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
+    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + (m.ubicacion ? ' · 📍 ' + m.ubicacion : '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
     if (ACC) {
       if (mio) {
         boton(d, 'Editar', () => {
