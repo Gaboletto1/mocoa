@@ -11,7 +11,7 @@ const A = (s) => ethers.getAddress(s.toLowerCase());
 const D = {
   CORE: A('0x5149e014810c38883B436F54507C5D839634ffA4'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), REF: A('0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E'),
-  HOLD: A('0xb1126AeadbB6dDefC77648f22d9788b4305df032'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
+  HOLD: A((() => { try { return JSON.parse(fs.readFileSync('deployed-retracto.json', 'utf8')).RetractWarrantyV2; } catch { return '0xb1126AeadbB6dDefC77648f22d9788b4305df032'; } })()), // V2 si ya se desplegó PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
 };
 const RATE_SCALE = 1n; // comprobado on-chain: getJAGPrice()[0] = 14716 = 147,16 COP en centavos (escala 1)
 const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
@@ -57,6 +57,8 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
   try { fs.writeFileSync('deployed-v7.json', JSON.stringify({ ClubberMarketplaceV7: addr, args: args.map(String) }, null, 2)); } catch (e) { console.error('(no se pudo guardar deployed-v7.json: ' + e.message + ')'); }
   try {
     const core = new ethers.Contract(D.CORE, ['function setOperator(address,bool)','function authorizedOperators(address) view returns (bool)'], w);
+    const ri = process.argv.indexOf('--retirar');
+    if (ri >= 0) { const v = A(process.argv[ri + 1] || fallo('Uso: --retirar 0x<v7 anterior>')); if (await core.authorizedOperators(v)) { const t0 = await core.setOperator(v, false, { type: 0, gasPrice: gp, gasLimit: 120000n }); await t0.wait(); console.log('✓ Marketplace anterior retirado como operador:', v); } }
     if (await core.authorizedOperators(addr)) { console.log('✓ Ya estaba autorizado como operador.'); return; }
     const e2 = await core.setOperator.estimateGas(addr, true);
     const t2 = await core.setOperator(addr, true, { type: 0, gasPrice: gp, gasLimit: (e2 * 13n) / 10n }); await t2.wait();

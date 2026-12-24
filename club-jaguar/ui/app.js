@@ -16,7 +16,7 @@ const ABI = {
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   es: ['function markDelivered(uint256)', 'function getCore(uint256) view returns (address buyer,address realBuyer,address seller,uint256 amount,uint256 sellerAmount,uint256 feeProtocol,uint256 feeSocial,uint256 feeArbitration,uint8 status,uint8 kycRequired)'],
-  rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)'],
+  rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)', 'function retractService(uint256,bytes32)', 'function settlePreRetract(uint256)', 'function preRetracted(uint256) view returns (bool)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
   mk: ['function updateListing(uint256 listingId,uint256 priceCOPCents,uint256 stock,string metadataURI,bool active)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
@@ -158,7 +158,7 @@ const publicar = accion('Publicando', async () => {
 // Qué implica el tipo elegido (las reglas las aplica el contrato; aquí solo se informa)
 function pintarNota() {
   const cat = Number($('p-tipo').value.split(',')[0]);
-  $('p-nota').textContent = ([0, 5, 6].includes(cat) ? 'Admite retracto: el comprador tiene 8 días para retractarse (Art. 47, Ley 1480). ' : 'No admite retracto. ') + 'La garantía legal mínima según la condición la aplica el contrato; abajo puedes sumar días extra.';
+  $('p-nota').textContent = ([5, 6].includes(cat) ? 'Retracto (Art. 47): el comprador puede retractarse mientras no marques el servicio como entregado; una vez prestado no hay retracto. ' : cat === 0 ? 'Admite retracto: el comprador tiene 8 días tras recibirlo para retractarse (Art. 47, Ley 1480). ' : 'No admite retracto. ') + 'La garantía legal mínima según la condición la aplica el contrato; abajo puedes sumar días extra.';
 }
 // ── Plantillas de publicación (se guardan en este dispositivo, sin gas) ──
 const plantillas = () => store.get('mocoa.plantillas') || [];
@@ -295,7 +295,22 @@ async function mercado() {
     const l = await rd(C.MARKET, 'mk', 'listings', [lid]); const m = leerMeta(l.metadataURI);
     if (esComprador) {
       const d = tarjeta(m.titulo || `Publicación ${lid}`, `Tu compra · ${cop(Number(l.priceCOPCents) / 100)} COP · pagaste ${fmt(b.priceJAG)} JAG`);
-      boton(d, 'Ya lo recibí', () => confirmar(pid)); boton(d, 'Reclamar mi compra', () => reclamarItem(pid)); cont.append(d); hay++;
+      boton(d, 'Ya lo recibí', () => confirmar(pid)); boton(d, 'Reclamar mi compra', () => reclamarItem(pid));
+      if ([5, 6].includes(Number(l.category)) && C.RETRACT) { // servicios: retracto solo mientras no se haya prestado (el vendedor no marcó entregado)
+        let st = null, pre = false;
+        try { st = Number((await rd(C.ESCROW, 'es', 'getCore', [b.escrowTxId])).status); pre = await rd(C.RETRACT, 'rt', 'preRetracted', [b.escrowTxId]); } catch { /* sin lectura */ }
+        if (pre) {
+          d.append(Object.assign(document.createElement('p'), { textContent: 'Retracto registrado. Tu reembolso llega cuando se confirme la compra.' }));
+          if (st === 7) boton(d, 'Recibir mi reembolso', () => accion('Reembolsando', () => enviar([{ to: C.RETRACT, data: iface.rt.encodeFunctionData('settlePreRetract', [b.escrowTxId]) }]))());
+        } else if (st === 0) {
+          boton(d, 'Retractarme (servicio aún no prestado)', () => {
+            if (!confirm('Te retractas de este servicio antes de que el vendedor lo marque como prestado. La comisión del protocolo corresponde a un servicio de intermediación y no se devuelve. ¿Confirmas?')) return;
+            const texto = C.RETRACTO_CID ? `ipfs://${C.RETRACTO_CID}` : C.RETRACTO_TEXTO;
+            accion('Registrando tu retracto', () => enviar([{ to: C.RETRACT, data: iface.rt.encodeFunctionData('retractService', [b.escrowTxId, ethers.keccak256(ethers.toUtf8Bytes(texto))]) }]))();
+          });
+        }
+      }
+      cont.append(d); hay++;
     } else if (mismo(l.seller)) {
       // Mis ventas: marcar entregado (Active) y cobrar tras la ventana de retracto (Held)
       let st = null, tr = null;
