@@ -1,0 +1,15 @@
+name: TRM oficial al PriceRegistry
+on:
+  schedule: [{ cron: '17 14 * * *' }]   # todos los días 09:17 hora de Bogotá
+  workflow_dispatch: {}
+jobs:
+  trm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm i --no-save ethers@6.13.4
+      - run: node club-jaguar/scripts/trm-oraculo.js --ejecutar
+        env:
+          TRM_ORACLE_KEY: ${{ secrets.TRM_ORACLE_KEY }}
