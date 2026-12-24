@@ -2,6 +2,7 @@
 // Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación y por la primera venta, una vez por cédula) y le da su presupuesto desde la Reserve.
 // Ejecutar en ~/mocoa-deploy (usa su .env). Sin --ejecutar: compila, lee precio y saldos, y muestra el plan sin enviar nada.
 //   node recompensa.js                                   simulación
+//   --retirar 0x..  pausa el módulo de premios anterior (approve de la Reserve a 0)
 //   node recompensa.js --ejecutar --presupuesto 20000    (o --presupuesto reserva = mientras haya JAG en la Reserve) despliega y la Reserve aprueba 20.000 JAG de presupuesto
 //   node recompensa.js --ejecutar --presupuesto 20000 --nuevo 0x..   retoma con un módulo ya desplegado
 // La wallet de compliance del módulo es el deployer: registra la cédula de cada Clubber con registrar-cedula.js.
@@ -85,6 +86,12 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
     const t2 = await res.sendTransaction({ ...d, ...(await opts(res, d)) }); await t2.wait();
     console.log(pres === 'reserva' ? '✓ La Reserve aprobó su disponibilidad al módulo (ilimitado).' : `✓ La Reserve aprobó ${pres} JAG de presupuesto al módulo.`);
     console.log('  approve vigente:', fmt(await jag.allowance(D.RESERVA, addr)), 'JAG');
+    const ret = val('--retirar'); // módulo de premios anterior: su approve pasa a 0 (queda pausado)
+    if (ret && ethers.isAddress(ret) && ret.toLowerCase() !== addr.toLowerCase()) {
+      const d3 = await jr.approve.populateTransaction(A(ret), 0n);
+      const t3 = await res.sendTransaction({ ...d3, ...(await opts(res, d3)) }); await t3.wait();
+      console.log('✓ Módulo anterior pausado (approve de la Reserve en 0):', ret);
+    }
   } catch (e) { console.error('✗ Falló el approve de la Reserve (' + (e.shortMessage || e.message) + '). Repite con --nuevo ' + addr); }
   console.log('\nDirección del módulo:', addr);
 })().catch((e) => fallo(e.shortMessage || e.message));

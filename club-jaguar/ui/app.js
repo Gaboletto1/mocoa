@@ -16,13 +16,13 @@ const ABI = {
   rec: ['function approve(address,bytes)', 'function execute(address)', 'function cancel()', 'function status(address) view returns (uint64 readyAt, bytes32 keyHash)', 'function cands(address,bytes32) view returns (uint64 first,uint32 epoch,uint8 count,bytes key)'],
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
-  mk: ['function cancelListing(uint256)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,string metadataURI) returns (uint256)',
+  mk: ['function cancelListing(uint256)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
-    'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,bool sold,string metadataURI)',
+    'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,uint256 stock,string metadataURI)',
     'function confirmReceipt(uint256)', 'function claimItem(uint256)', 'function acknowledgeWarning(uint256)',
-    'function listingCount() view returns (uint256)', 'function uri(uint256) view returns (string)',
-    'function purchases(uint256) view returns (address buyer,uint256 escrowTxId,bool claimed,uint256 priceJAG)'],
+    'function listingCount() view returns (uint256)', 'function purchaseCount() view returns (uint256)', 'function uri(uint256) view returns (string)',
+    'function purchases(uint256) view returns (uint256 listingId,address buyer,uint256 escrowTxId,bool claimed,uint256 priceJAG)'],
 };
 const iface = Object.fromEntries(Object.entries(ABI).map(([k, v]) => [k, new ethers.Interface(v)]));
 
@@ -139,8 +139,10 @@ const publicar = accion('Publicando', async () => {
   const centavos = BigInt(pesos) * 100n; // el anuncio queda en pesos; los JAG se calculan al comprar
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
+  const cantidad = Math.round(Number($('p-cantidad').value || 1));
+  if (!(cantidad >= 1 && cantidad <= 10000)) throw new Error('La cantidad debe estar entre 1 y 10.000');
   const uri = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
-  const calls = [{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [centavos, 1, t[0], t[1], Number($('p-garantia').value || 0), false, uri]) }];
+  const calls = [{ to: C.MARKET, data: iface.mk.encodeFunctionData('createListing', [centavos, 1, t[0], t[1], Number($('p-garantia').value || 0), false, cantidad, uri]) }];
   // Primera publicación: el premio se reclama en la misma operación (el anuncio nuevo queda con el id = listingCount actual).
   if (pesos >= Number(C.REWARD_MIN_COP || 0) && (await premioDisponible())) {
     const id = await rd(C.MARKET, 'mk', 'listingCount');
@@ -148,6 +150,30 @@ const publicar = accion('Publicando', async () => {
   }
   await enviar(calls);
 });
+// ── Plantillas de publicación (se guardan en este dispositivo, sin gas) ──
+const plantillas = () => store.get('mocoa.plantillas') || [];
+function pintarPlantillas() {
+  const sel = $('p-plantilla'); if (!sel) return;
+  sel.textContent = ''; const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Usar una plantilla…'; sel.append(o0);
+  plantillas().forEach((x, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = x.titulo; sel.append(o); });
+  $('b-plantilla-borrar').hidden = true;
+}
+function aplicarPlantilla() {
+  const i = $('p-plantilla').value; $('b-plantilla-borrar').hidden = i === '';
+  if (i === '') return; const x = plantillas()[Number(i)]; if (!x) return;
+  $('p-titulo').value = x.titulo; $('p-desc').value = x.descripcion; $('p-cop').value = x.cop; $('p-tipo').value = x.tipo;
+  $('p-garantia').value = x.garantia; $('p-cantidad').value = x.cantidad; deCopAJag();
+}
+function guardarPlantilla() {
+  const x = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim(), cop: $('p-cop').value, tipo: $('p-tipo').value, garantia: $('p-garantia').value, cantidad: $('p-cantidad').value };
+  if (!x.titulo) { aviso('Pon un título para guardar la plantilla.', 'error'); return; }
+  const l = plantillas().filter((y) => y.titulo !== x.titulo); l.unshift(x); store.set('mocoa.plantillas', l.slice(0, 30));
+  pintarPlantillas(); $('p-plantilla').value = '0'; $('b-plantilla-borrar').hidden = false; aviso('Plantilla guardada en este dispositivo.', 'ok');
+}
+function borrarPlantilla() {
+  const i = Number($('p-plantilla').value); const l = plantillas(); if (!l[i]) return;
+  l.splice(i, 1); store.set('mocoa.plantillas', l); pintarPlantillas(); aviso('Plantilla borrada.', 'ok');
+}
 // Devuelve los JAG del premio por primera publicación si esta cuenta aún puede reclamarlo y la Reserve tiene presupuesto; si no, null.
 async function premioDisponible() {
   if (!C.REWARD || !ACC) return null;
@@ -247,40 +273,40 @@ function pintarSaldo() {
 }
 async function mercado() {
   const cont = $('lista'); cont.textContent = 'Cargando…';
-  const n = Number(await rd(C.MARKET, 'mk', 'listingCount'));
+  const yo = ACC ? ACC.address.toLowerCase() : null, mismo = (a) => yo && String(a).toLowerCase() === yo;
+  const tarjeta = (titulo, texto) => { const d = document.createElement('div'); d.className = 'card'; const h = document.createElement('b'); h.textContent = titulo; const p = document.createElement('p'); p.textContent = texto; d.append(h, p); return d; };
+  const boton = (d, t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
+  const [nl, np] = await Promise.all([rd(C.MARKET, 'mk', 'listingCount'), rd(C.MARKET, 'mk', 'purchaseCount')]).then((r) => r.map(Number));
   cont.textContent = ''; let hay = 0;
-  for (let id = n - 1; id >= 0 && hay < 30; id--) {
-    const [l, b] = await Promise.all([rd(C.MARKET, 'mk', 'listings', [id]), rd(C.MARKET, 'mk', 'purchases', [id])]);
-    const comprador = String(b[0]), mio = ACC && comprador.toLowerCase() === ACC.address.toLowerCase(), libre = comprador === ethers.ZeroAddress;
-    if (!libre && !mio && ACC && C.REWARD && String(l.seller).toLowerCase() === ACC.address.toLowerCase()) {
-      // Venta mía ya cobrada: premio por primera venta (solo si el módulo confirma que se puede pagar).
-      let puede = false; try { puede = await rd(C.REWARD, 'rw', 'puedeReclamarVenta', [id, ACC.address]); } catch { /* sin premio */ }
-      if (puede) {
-        hay++; const d = document.createElement('div'); d.className = 'card';
-        const h = document.createElement('b'); h.textContent = leerMeta(l.metadataURI).titulo || `Publicación ${id}`;
-        const p = document.createElement('p'); p.textContent = `Vendiste por primera vez. Tienes un premio de $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG.`;
-        const x = document.createElement('button'); x.textContent = 'Reclamar mi premio por vender';
-        x.onclick = () => accion('Reclamando tu premio', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimSale', [id]) }]))();
-        d.append(h, p, x); cont.append(d);
+  // Mis compras y mis ventas (cada unidad comprada tiene su propio registro)
+  if (ACC) for (let pid = np - 1; pid >= 0 && pid >= np - 40; pid--) {
+    const b = await rd(C.MARKET, 'mk', 'purchases', [pid]); const lid = Number(b.listingId);
+    const esComprador = mismo(b.buyer);
+    const l = await rd(C.MARKET, 'mk', 'listings', [lid]); const m = leerMeta(l.metadataURI);
+    if (esComprador) {
+      const d = tarjeta(m.titulo || `Publicación ${lid}`, `Tu compra · ${cop(Number(l.priceCOPCents) / 100)} COP · pagaste ${fmt(b.priceJAG)} JAG`);
+      boton(d, 'Ya lo recibí', () => confirmar(pid)); boton(d, 'Reclamar mi compra', () => reclamarItem(pid)); cont.append(d); hay++;
+    } else if (mismo(l.seller) && C.REWARD) {
+      let puede = false; try { puede = await rd(C.REWARD, 'rw', 'puedeReclamarVenta', [pid, ACC.address]); } catch { /* sin premio */ }
+      if (puede) { // primera venta ya cobrada: premio (solo si el módulo confirma que se puede pagar)
+        const d = tarjeta(m.titulo || `Publicación ${lid}`, `Vendiste por primera vez. Tienes un premio de $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG.`);
+        boton(d, 'Reclamar mi premio por vender', () => accion('Reclamando tu premio', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimSale', [pid]) }]))()); cont.append(d); hay++;
       }
-      continue;
     }
-    if (!libre && !mio) continue;
-    if (libre && !l.active) continue;
-    hay++;
+  }
+  // Anuncios con unidades disponibles
+  for (let id = nl - 1; id >= 0 && id >= nl - 60; id--) {
+    const l = await rd(C.MARKET, 'mk', 'listings', [id]);
+    if (!l.active || l.stock === 0n) continue;
     const m = leerMeta(l.metadataURI);
-    const d = document.createElement('div'); d.className = 'card';
-    const h = document.createElement('b'); h.textContent = m.titulo || `Publicación ${id}`;
-    const pesos = Number(l.priceCOPCents) / 100;
-    let precio = cop(pesos) + ' COP';
-    if (libre) { try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ } }
-    else precio += ` · pagaste ${fmt(b.priceJAG)} JAG`;
-    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + ' · ' + precio;
-    d.append(h, p);
-    const btn = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
-    const esMio = ACC && String(l.seller).toLowerCase() === ACC.address.toLowerCase();
-    if (ACC) { if (libre && esMio) btn('Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.')) accion('Eliminando tu anuncio', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('cancelListing', [id]) }]))(); }); else if (libre) btn('Comprar', () => comprar(id)); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
-    cont.append(d);
+    let precio = cop(Number(l.priceCOPCents) / 100) + ' COP';
+    try { precio += ` ≈ ${fmt(await rd(C.MARKET, 'mk', 'quote', [id]))} JAG hoy`; } catch { /* sin tasa válida */ }
+    const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : ''));
+    if (ACC) {
+      if (mismo(l.seller)) boton(d, 'Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) accion('Eliminando tu anuncio', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('cancelListing', [id]) }]))(); });
+      else boton(d, 'Comprar', () => comprar(id));
+    }
+    cont.append(d); hay++;
   }
   if (!hay) cont.textContent = 'Aún no hay publicaciones.';
 }
@@ -301,7 +327,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar;
+  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas();
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();
