@@ -7,7 +7,7 @@ const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } cat
 
 const ABI = {
   pr: ['function getJAGPrice() view returns (uint256,uint256,uint256,uint256,uint256)'],
-  jag: ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
+  jag: ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
   kyc: ['function getLevel(address) view returns (uint8)'],
   wm: ['function canClaim(address) view returns (bool)', 'function claimed(address) view returns (bool)', 'function welcome(address referrer)'],
   fac: ['function createAccount(bytes,bytes32) returns (address)', 'function getAddress(bytes,bytes32) view returns (address)'],
@@ -72,6 +72,10 @@ async function enviar(calls, A = ACC) {
       }
     }
   }
+  // El gas se paga en JAG y el paymaster solo cobra lo que la cuenta le aprobó. Se aprueba una sola vez, dentro de la
+  // primera operación (cubierta por la reserva porque la cuenta aún no tiene JAG), y así nunca queda bloqueada.
+  const aprobado = await rd(C.JAG, 'jag', 'allowance', [A.address, C.PAYMASTER]).catch(() => null);
+  if (aprobado !== null && aprobado < ethers.MaxUint256 / 2n) calls = [{ to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.PAYMASTER, ethers.MaxUint256]) }, ...calls];
   const nonce = await rd(C.ENTRYPOINT, 'ep', 'getNonce', [A.address, 0]);
   const callData = calls.length === 1
     ? iface.acc.encodeFunctionData('execute', [calls[0].to, 0, calls[0].data])
@@ -118,11 +122,7 @@ const pedirVerificacion = () => {
 const reclamar = accion('Reclamando tu bienvenida', async () => {
   const ref = new URLSearchParams(location.search).get('ref');
   const r = ethers.isAddress(ref || '') ? ref : C.REF_DEFECTO;
-  // el gas se paga en JAG y el paymaster solo cobra lo que la cuenta le aprobó: se aprueba junto con la bienvenida,
-  // en esta misma operación (que cubre la reserva porque la cuenta aún no tiene JAG)
-  await enviar([
-    { to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) },
-    { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.PAYMASTER, ethers.MaxUint256]) }]);
+  await enviar([{ to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) }]);
 });
 const publicar = accion('Publicando', async () => {
   const t = $('p-tipo').value.split(',').map(Number); // [categoría, condición]
