@@ -6,6 +6,7 @@ let C, ACC = null, provider;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } } };
 
 const ABI = {
+  pr: ['function getJAGPrice() view returns (uint256,uint256,uint256,uint256,uint256)'],
   jag: ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'],
   kyc: ['function getLevel(address) view returns (uint8)'],
   wm: ['function canClaim(address) view returns (bool)', 'function claimed(address) view returns (bool)', 'function welcome(address referrer)'],
@@ -184,6 +185,25 @@ async function pintarAlertas() {
 
 // ── Pantalla ──
 const leerMeta = (u) => { try { return JSON.parse(decodeURIComponent(escape(atob(u.split(',')[1])))); } catch { return {}; } };
+
+// ── Precio en pesos ↔ JAG (el vendedor decide; la pantalla solo ayuda a convertir) ──
+let TASA = null; // pesos colombianos por 1 JAG, leída del PriceRegistry (las capas vienen en centavos × 1e6)
+async function cargarTasa() {
+  try {
+    const r = await rd(C.PRICE_REGISTRY, 'pr', 'getJAGPrice');
+    const t = Number(r[0]) / 1e8;
+    if (t >= 1 && t <= 100000) TASA = t; // si el número no tiene sentido, no se usa
+  } catch { /* sin tasa: el formulario sigue funcionando en JAG */ }
+  actualizarEquivalencia();
+  if (TASA) mercado().catch(() => {});
+}
+const cop = (n) => '$' + Math.round(n).toLocaleString('es-CO');
+function actualizarEquivalencia() {
+  const eq = $('p-eq'); if (!eq) return;
+  eq.textContent = TASA ? `1 JAG ≈ ${cop(TASA)} COP (precio del protocolo en este momento)` : '';
+}
+function deCopAJag() { if (!TASA) return; const v = Number($('p-cop').value); $('p-precio').value = v > 0 ? (v / TASA).toFixed(4) : ''; }
+function deJagACop() { if (!TASA) return; const v = Number($('p-precio').value); $('p-cop').value = v > 0 ? Math.round(v * TASA) : ''; }
 async function mercado() {
   const cont = $('lista'); cont.textContent = 'Cargando…';
   const n = Number(await rd(C.MARKET, 'mk', 'listingCount'));
@@ -195,7 +215,7 @@ async function mercado() {
     hay++;
     const d = document.createElement('div'); d.className = 'card';
     const h = document.createElement('b'); h.textContent = m.titulo || `Publicación ${id}`;
-    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + (m.precioJAG ? ` · ${m.precioJAG} JAG` : '');
+    const p = document.createElement('p'); p.textContent = (m.descripcion || '') + (m.precioJAG ? ` · ${m.precioJAG} JAG${TASA ? ' (≈ ' + cop(Number(m.precioJAG) * TASA) + ' COP)' : ''}` : '');
     d.append(h, p);
     const btn = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
     if (ACC) { if (b === ethers.ZeroAddress) btn('Comprar', () => comprar(id, ethers.parseUnits(m.precioJAG || '0', 18))); else { btn('Ya lo recibí', () => confirmar(id)); btn('Reclamar mi compra', () => reclamarItem(id)); } }
@@ -221,5 +241,6 @@ async function pintar() {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
   $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar;
   $('retracto').textContent = C.RETRACTO_TEXTO;
+  $('p-cop').oninput = deCopAJag; $('p-precio').oninput = deJagACop; cargarTasa();
   await pintar();
 })();

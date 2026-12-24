@@ -24,6 +24,7 @@ small{opacity:.75;word-break:break-all}
   <h2>Mercado</h2><div id="lista"></div>
   <section id="vender" hidden><h2>Publicar</h2><div class="card">
     <input id="p-titulo" placeholder="¿Qué ofreces?"><textarea id="p-desc" rows="2" placeholder="Descripción"></textarea>
+    <input id="p-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Precio en pesos (COP)"><small id="p-eq"></small>
     <input id="p-precio" type="number" min="0" step="0.01" placeholder="Precio en JAG">
     <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="5,3">Servicio</option><option value="6,3">Experiencia</option></select>
     <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button></div></section>
