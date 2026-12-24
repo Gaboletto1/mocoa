@@ -131,9 +131,12 @@ const pedirVerificacion = () => {
   const m = encodeURIComponent(`Hola, quiero verificar mi cuenta del Club Jaguar.\nMi dirección: ${ACC.address}`);
   window.open(`https://wa.me/${C.WHATSAPP}?text=${m}`, '_blank');
 };
+// Referidor: gana el PRIMER enlace que la persona abre (se guarda en este dispositivo); ?ref= solo cuenta si aún no hay uno guardado
+{ const nuevo = new URLSearchParams(location.search).get('ref'); if (ethers.isAddress(nuevo || '') && !store.get('mocoa.ref')) store.set('mocoa.ref', nuevo); }
 const reclamar = accion('Reclamando tu bienvenida', async () => {
-  const ref = new URLSearchParams(location.search).get('ref');
-  const r = ethers.isAddress(ref || '') ? ref : C.REF_DEFECTO;
+  const ref = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref');
+  const propio = ACC && ref && ref.toLowerCase() === ACC.address.toLowerCase(); // nadie se refiere a sí mismo
+  const r = ethers.isAddress(ref || '') && !propio ? ref : C.REF_DEFECTO;
   await enviar([{ to: C.WELCOME, data: iface.wm.encodeFunctionData('welcome', [r]) }]);
 });
 const publicar = accion('Publicando', async () => {
