@@ -17,6 +17,7 @@ const ABI = {
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   es: ['function markDelivered(uint256)', 'function getCore(uint256) view returns (address buyer,address realBuyer,address seller,uint256 amount,uint256 sellerAmount,uint256 feeProtocol,uint256 feeSocial,uint256 feeArbitration,uint8 status,uint8 kycRequired)'],
   rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)', 'function retractService(uint256,bytes32)', 'function settlePreRetract(uint256)', 'function preRetracted(uint256) view returns (bool)'],
+  rr: ['function accrued(address) view returns (uint256)', 'function withdraw()', 'function referredBy(address) view returns (address)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)'],
   mk: ['function updateListing(uint256 listingId,uint256 priceCOPCents,uint256 stock,string metadataURI,bool active)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
@@ -192,6 +193,15 @@ async function premioDisponible() {
     return puede && alw >= q && bal >= q ? q : null; // hay premio mientras la Reserve tenga con qué pagarlo
   } catch { return null; }
 }
+async function pintarInvitacion() {
+  if (!ACC || !C.REF_REGISTRO) return;
+  $('i-enlace').value = location.origin + location.pathname + '?ref=' + ACC.address;
+  let saldo = 0n; try { saldo = await rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]); } catch { /* sin lectura */ }
+  $('i-saldo').textContent = saldo > 0n ? `Tu saldo de referidos: ${fmt(saldo)} JAG` : 'Aún no tienes saldo de referidos.';
+  $('b-retirar-ref').hidden = saldo === 0n;
+}
+const retirarReferidos = accion('Retirando tu saldo de referidos', () => enviar([{ to: C.REF_REGISTRO, data: iface.rr.encodeFunctionData('withdraw', []) }]));
+const copiarInvitacion = () => { try { navigator.clipboard.writeText($('i-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('i-enlace').select(); } };
 async function pintarPremio() {
   const el = $('premio'); if (!el) return;
   const q = await premioDisponible();
@@ -366,7 +376,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {});
+  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
@@ -381,7 +391,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
+  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();
