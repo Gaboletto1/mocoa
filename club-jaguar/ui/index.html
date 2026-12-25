@@ -23,7 +23,8 @@ small{opacity:.75;word-break:break-all}
     <button id="b-verificar" hidden>Pedir verificación</button><button id="b-reclamar" hidden>Reclamar mi JAG de bienvenida</button></div>
   <h2>Invita y gana</h2><div class="card"><small>Quien se una con tu enlace queda como tu referido: ganas una parte de sus compras y ventas, sin costo para él más allá de lo que ya paga.</small>
     <input id="i-enlace" readonly><button id="b-copiar-inv">Copiar mi enlace</button><p id="i-saldo"></p><button id="b-retirar-ref" hidden>Retirar mi saldo de referidos</button></div>
-  <h2>Mi red y fondos</h2><div class="card" id="red"><p id="red-ref">Contando tus referidos…</p><p id="red-saldo"></p><hr><small>Fondos del ecosistema (públicos, en JAG)</small><p id="red-fondos">Leyendo…</p><small>Del cobro del protocolo, el 75 % va al Tesoro y el 25 % al Fondo Social, que se reparte 50 % Emprendimientos, 30 % Amazonía y 20 % Habitantes de calle.</small></div>
+  <h2>Mi red</h2><div class="card" id="red"><p id="red-ref">Contando tus referidos…</p><p id="red-saldo"></p></div>
+  <h2>Fondos del ecosistema</h2><div class="card"><small>Verificables en la cadena, en JAG. Solo los ven los Clubbers.</small><p id="red-fondos">Leyendo…</p><small>Del cobro del protocolo, el 75 % va al Tesoro y el 25 % al Fondo Social, que se reparte 50 % Emprendimientos, 30 % Amazonía y 20 % Habitantes de calle.</small></div>
   <h2>Enviar JAG</h2><div class="card"><small>Transferencia directa a otra cuenta. No tiene garantía ni retracto y no se puede deshacer: si es una compra, usa el Mercado.</small>
     <input id="e-para" placeholder="Dirección de destino (0x…)"><input id="e-monto" inputmode="decimal" placeholder="Cantidad de JAG"><button id="b-enviar">Enviar JAG</button></div>
   <h2>Mercado</h2><div id="lista"></div>
@@ -53,5 +54,5 @@ small{opacity:.75;word-break:break-all}
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=34"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=35"></script>
 </body></html>

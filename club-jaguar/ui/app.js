@@ -264,10 +264,10 @@ async function contarReferidos() {
   for (const a of cand) { if (hall.has(a)) continue; try { const r = await rd(C.REF_REGISTRO, 'rr', 'referredBy', [a]); if (r.toLowerCase() === ACC.address.toLowerCase()) hall.add(a); } catch { /* sin lectura */ } }
   store.set(k, { hasta: fin, hall: [...hall] }); return hall.size;
 }
-async function pintarRed() {
+async function pintarFondos() {
   if (!ACC || !C.TREASURY) return;
   const bal = (a) => rd(C.JAG, 'jag', 'balanceOf', [a]).catch(() => null);
-  const [t, s, r, acc] = await Promise.all([bal(C.TREASURY), bal(C.SOCIAL_FUND), bal(C.RESERVA), rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null)]);
+  const [t, s, r] = await Promise.all([bal(C.TREASURY), bal(C.SOCIAL_FUND), bal(C.RESERVA)]);
   const f = (v) => v === null ? '—' : fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
   const q = (m) => rd(C.SOCIAL_FUND, 'sf', m, []).catch(() => null);
   const [be, ba, bh, tr, td] = await Promise.all([q('balanceEmprendimientos'), q('balanceAmazonia'), q('balanceHabitantes'), q('totalReceived'), q('totalDistributed')]);
@@ -277,6 +277,11 @@ async function pintarRed() {
     bolsas = `<br>&nbsp;&nbsp;· Emprendimientos: <b>${f(be)}</b><br>&nbsp;&nbsp;· Amazonía: <b>${f(ba)}</b><br>&nbsp;&nbsp;· Habitantes de calle: <b>${f(bh)}</b>` + (sin > 0n ? `<br>&nbsp;&nbsp;· Por repartir: <b>${f(sin)}</b>` : '') + (tr !== null ? `<br>&nbsp;&nbsp;<small>Recibido en total: ${fmt(tr)} JAG${td !== null ? ' · entregado a beneficiarios: ' + fmt(td) + ' JAG' : ''}</small>` : '');
   }
   $('red-fondos').innerHTML = `Tesoro: <b>${f(t)}</b><br>Fondo Social: <b>${f(s)}</b>${bolsas}<br>Reserva (premios y bienvenidas): <b>${f(r)}</b>`;
+}
+async function pintarRed() {
+  if (!ACC || !C.REF_REGISTRO) return;
+  const acc = await rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null);
+  const f = (v) => fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
   $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
   const prev = store.get('mocoa.red.' + ACC.address); if (prev) $('red-ref').textContent = `Referidos directos: ${prev.hall.length}`;
   const n = await contarReferidos().catch(() => null);
@@ -546,7 +551,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarNavidad().catch(() => {});
+  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
