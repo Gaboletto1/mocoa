@@ -1,28 +1,25 @@
 #!/usr/bin/env node
-// Mocoa — cuenta tus referidos directos leyendo el registro on-chain. Solo lectura. Ejecutar en ~/mocoa-deploy (usa su .env).
+// Mocoa — cuenta tus referidos directos. Solo lectura. Ejecutar en ~/mocoa-deploy (usa su .env).
+// Método: lista quién recibió JAG de la Reserva (bienvenida y premios) con la API de transferencias de Alchemy y le pregunta al registro quién es el referidor de cada uno.
 'use strict';
 require('dotenv').config();
 const { ethers } = require('ethers');
-const YO = (process.argv[2] || '0x9AC71896E96d4cfF3D04C9830e152844d7571dCA'), REG = '0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E';
-console.log('referidos v1');
+const YO = ethers.getAddress(process.argv[2] || '0x9AC71896E96d4cfF3D04C9830e152844d7571dCA');
+const REG = '0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E', RESERVA = '0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3', JAG = '0x3f216063e9EF667583fb4eA8A9677d6e532ebB94';
+console.log('referidos v2');
 (async () => {
   const p = new ethers.JsonRpcProvider(process.env.RPC_URL, 137, { staticNetwork: true });
-  const mio = ethers.zeroPadValue(ethers.getAddress(YO), 32).toLowerCase(); const fin = await p.getBlockNumber();
-  let ini = fin - 4_500_000, paso = 500_000; const hall = new Set(); let b = ini;
-  while (b <= fin) {
-    const hasta = Math.min(b + paso - 1, fin);
-    try {
-      const logs = await p.getLogs({ address: REG, fromBlock: b, toBlock: hasta });
-      for (const l of logs) if (l.topics.some((t) => t.toLowerCase() === mio)) for (const t of l.topics) { if (t.toLowerCase() !== mio && /^0x0{24}/.test(t)) hall.add(ethers.getAddress('0x' + t.slice(26))); }
-      b = hasta + 1;
-    } catch (e) { paso = Math.floor(paso / 2); if (paso < 2000) { console.log('Tu RPC limita demasiado las consultas de eventos. Mira la pestaña "Events" de https://polygonscan.com/address/' + REG + '#events y busca tu dirección.'); return; } }
-  }
-  const dir = []; for (const a of hall) {
-    for (const f of ['referrerOf', 'getReferrer', 'referrer', 'parentOf']) {
-      try { const r = await new ethers.Contract(REG, [`function ${f}(address) view returns (address)`], p)[f](a); if (r.toLowerCase() === YO.toLowerCase()) { dir.push(a); break; } } catch { /* otro nombre */ }
-    }
-  }
-  console.log('Direcciones ligadas a ti en el registro:', hall.size);
-  console.log('Referidos directos confirmados:', dir.length); dir.forEach((a) => console.log('  ' + a));
-  if (hall.size && !dir.length) { console.log('No pude confirmar el sentido de la relación; candidatas:'); [...hall].forEach((a) => console.log('  ' + a)); }
+  const cand = new Set(); let pageKey;
+  try {
+    do {
+      const r = await p.send('alchemy_getAssetTransfers', [{ fromBlock: '0x0', toBlock: 'latest', fromAddress: RESERVA, contractAddresses: [JAG], category: ['erc20'], excludeZeroValue: true, maxCount: '0x3e8', ...(pageKey ? { pageKey } : {}) }]);
+      for (const t of r.transfers) if (t.to) cand.add(ethers.getAddress(t.to));
+      pageKey = r.pageKey;
+    } while (pageKey);
+  } catch (e) { console.error('✗ Tu RPC no admite alchemy_getAssetTransfers: ' + (e.shortMessage || e.message)); process.exit(1); }
+  console.log('Direcciones que recibieron JAG de la Reserva:', cand.size);
+  const reg = new ethers.Contract(REG, ['function referredBy(address) view returns (address)'], p);
+  const mios = [];
+  for (const a of cand) { try { const r = await reg.referredBy(a); if (r.toLowerCase() === YO.toLowerCase()) mios.push(a); } catch { /* sin dato */ } }
+  console.log(`\nReferidos directos de ${YO}: ${mios.length}`); mios.forEach((a) => console.log('  ' + a));
 })().catch((e) => { console.error('✗ ' + (e.shortMessage || e.message)); process.exit(1); });
