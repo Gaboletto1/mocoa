@@ -1,5 +1,5 @@
 // Club Jaguar — interfaz mínima. Sin servidor: todo se firma en el dispositivo con la passkey.
-import { crearPasskey, firmar, encodeAssertion, _util, crearLlaveLocal, desbloquearLlaveLocal, firmarLocal, llaveLocalAbierta, llaveLocalSoportada } from './passkey.js';
+import { crearPasskey, firmar, encodeAssertion, _util, entrarConClave, entrarConPasskey, desbloquearLlaveLocal, firmarLocal, llaveLocalAbierta, llaveLocalSoportada } from './passkey.js';
 const { ethers } = window;
 const $ = (id) => document.getElementById(id);
 let C, ACC = null, provider;
@@ -100,17 +100,23 @@ async function crearCuenta() {
     p.address = await direccion(p); store.set('mocoa.cuenta', p); ACC = p; aviso('Cuenta creada en este dispositivo.', 'ok'); await pintar();
   } catch (e) { aviso(errorPasskey(e), 'error'); if (llaveLocalSoportada()) { $('llave-local').hidden = false; $('ll-clave').focus(); } }
 }
-// Respaldo garantizado: llave P-256 en el navegador, cifrada con una clave que escribe la persona. Misma verificación on-chain que una passkey.
-async function crearCuentaLocal() {
+// Cuenta con cédula y clave: la llave se deriva de las dos, así que es la misma en cualquier navegador (crear y entrar es lo mismo).
+async function entrarClave() {
   try {
-    const c1 = $('ll-clave').value, c2 = $('ll-clave2').value;
-    if (c1.length < 8) return aviso('La clave debe tener al menos 8 caracteres.', 'error');
-    if (c1 !== c2) return aviso('Las dos claves no coinciden.', 'error');
-    const r = await crearLlaveLocal(c1);
-    const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString(), local: true };
-    p.address = await direccion(p); store.set('mocoa.cuenta', p); ACC = p; $('ll-clave').value = $('ll-clave2').value = '';
-    aviso('Cuenta creada. Guarda bien tu clave: sin ella, y sin guardianes, no se puede recuperar.', 'ok'); await pintar();
-  } catch (e) { aviso('No se pudo crear la cuenta: ' + (e.message || e), 'error'); }
+    const r = await entrarConClave($('ll-clave').value, $('ll-cedula').value);
+    const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString(), local: true }; p.address = await direccion(p);
+    let existe = false; try { existe = (await rpc('eth_getCode', [p.address, 'latest'])) !== '0x' || Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [p.address])) > 0; } catch { /* sin lectura */ }
+    if (!(await dialogoSi(`Tu cuenta es:\n${p.address}\n\n` + (existe ? 'Ya existe en la red.' : 'Es nueva. Si ya tenías una cuenta con otra dirección, cancela y revisa tu cédula y tu clave: con otros datos sale otra cuenta.') + '\n\n¿Continuar?'))) return;
+    store.set('mocoa.cuenta', p); ACC = p; $('ll-clave').value = ''; aviso('Listo, estás en tu cuenta.', 'ok'); await pintar();
+  } catch (e) { aviso(e.message || String(e), 'error'); }
+}
+// Entrar con una passkey que ya existe (en este teléfono o en tu cuenta de Google).
+async function entrarPasskey() {
+  try {
+    const r = await entrarConPasskey(C.RP_ID);
+    const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString() }; p.address = await direccion(p);
+    store.set('mocoa.cuenta', p); ACC = p; aviso('Listo, estás en tu cuenta.', 'ok'); await pintar();
+  } catch (e) { aviso(e && e.name === 'NotAllowedError' ? 'No se encontró ninguna passkey de Club Jaguar o no la autorizaste. Si no tienes una, crea tu cuenta.' : (e.message || String(e)), 'error'); }
 }
 // Firma según el tipo de cuenta; si la llave local está bloqueada pide la clave una vez por sesión.
 async function firmarCuenta(A, hash) {
@@ -627,7 +633,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-avisos').onclick = alternarAvisos; $('b-crear').onclick = crearCuenta; $('b-crear-local').onclick = crearCuentaLocal; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
+  $('b-avisos').onclick = alternarAvisos; $('b-crear').onclick = crearCuenta; $('b-crear-local').onclick = entrarClave; $('b-entrar-pk').onclick = entrarPasskey; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('b-tipo').innerHTML = $('p-tipo').innerHTML; $('b-publicar-busco').onclick = publicarBusqueda; $('b-navidad').onclick = reclamarNavidad;
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();

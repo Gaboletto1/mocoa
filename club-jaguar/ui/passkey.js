@@ -90,3 +90,65 @@ export async function firmarLocal(AbiCoder, credentialId, userOpHashHex, rpId, o
   const a = await asercionLocal(llave, Uint8Array.from(userOpHashHex.slice(2).match(/../g).map((h) => parseInt(h, 16))), rpId, origin);
   return encodeAssertion(AbiCoder, a);
 }
+
+// ── Aritmética P-256: derivar la llave pública de una clave y recuperarla de una firma (sin dependencias) ──
+const P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn, N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const BB = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
+const G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n];
+const md = (a, m = P) => ((a % m) + m) % m;
+const pw = (b, e, m = P) => { let r = 1n; b = md(b, m); while (e > 0n) { if (e & 1n) r = (r * b) % m; b = (b * b) % m; e >>= 1n; } return r; };
+const iv = (a, m = P) => pw(a, m - 2n, m);
+const sumP = (p, q) => { if (!p) return q; if (!q) return p; const [x1, y1] = p, [x2, y2] = q; let l;
+  if (x1 === x2) { if (md(y1 + y2) === 0n) return null; l = md(3n * (x1 * x1 - 1n) * iv(2n * y1)); } else l = md((y2 - y1) * iv(x2 - x1));
+  const x3 = md(l * l - x1 - x2); return [x3, md(l * (x1 - x3) - y1)]; };
+const mulP = (k, p) => { let r = null, a = p; k = md(k, N); while (k > 0n) { if (k & 1n) r = sumP(r, a); a = sumP(a, a); k >>= 1n; } return r; };
+const enCurva = (q) => q && md(q[1] * q[1]) === md(q[0] ** 3n - 3n * q[0] + BB);
+// Las dos llaves públicas posibles que explican una firma ECDSA (r, s) sobre el resumen z.
+export function candidatasDeFirma(r, s, z) {
+  const out = [];
+  for (const par of [0n, 1n]) {
+    const x = r; let y = pw(md(x ** 3n - 3n * x + BB), (P + 1n) / 4n); if ((y & 1n) !== par) y = P - y;
+    const R = [x, y]; if (!enCurva(R)) continue;
+    const Q = mulP(iv(r, N), sumP(mulP(s, R), mulP(N - md(z, N), G)));
+    if (enCurva(Q)) out.push(Q);
+  }
+  return out;
+}
+// Llave derivada de cédula + clave: la misma en cualquier navegador. PBKDF2 lento para encarecer los intentos a ciegas.
+export async function derivarLlave(clave, cedula) {
+  const ced = String(cedula || '').replace(/\D/g, ''); if (ced.length < 5) throw new Error('Escribe tu número de cédula');
+  if (!clave || clave.length < 10 || /^\d+$/.test(clave)) throw new Error('La clave debe tener al menos 10 caracteres y no ser solo números. Una frase de 3 o 4 palabras sirve.');
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode('club-jaguar:v1:' + ced), iterations: 600000, hash: 'SHA-256' }, base, 512));
+  const d = (big(bits) % (N - 1n)) + 1n, Q = mulP(d, G);
+  return { d, qx: Q[0], qy: Q[1] };
+}
+const a32 = (n) => { const u = new Uint8Array(32); let v = n; for (let i = 31; i >= 0; i--) { u[i] = Number(v & 0xffn); v >>= 8n; } return u; };
+
+// Crea o recupera la cuenta de clave: la deriva, la guarda cifrada en este navegador y la deja lista para firmar.
+export async function entrarConClave(clave, cedula) {
+  const { d, qx, qy } = await derivarLlave(clave, cedula);
+  const jwk = { kty: 'EC', crv: 'P-256', x: b64u(a32(qx)), y: b64u(a32(qy)), d: b64u(a32(d)), ext: true };
+  const ext = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', ext);
+  const credentialId = 'k-' + hex(a32(qx)).slice(2, 18);
+  const salt = rand(16), iv2 = rand(12);
+  await dbSet(credentialId, { salt, iv: iv2, ct: await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv2 }, await claveDe(clave, salt), pkcs8) });
+  abiertas.set(credentialId, await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']));
+  return { credentialId, qx, qy };
+}
+
+// Entrar con una passkey ya existente en este dispositivo o en tu cuenta de Google: dos firmas distinguen cuál es la llave pública.
+export async function entrarConPasskey(rpId) {
+  const pedir = async (id) => {
+    const a = await navigator.credentials.get({ publicKey: { rpId, challenge: rand(32), allowCredentials: id ? [{ type: 'public-key', id }] : [], userVerification: 'required' } });
+    const { r, s } = derToRS(a.response.signature);
+    const cd = new Uint8Array(await crypto.subtle.digest('SHA-256', a.response.clientDataJSON)), ad = new Uint8Array(a.response.authenticatorData);
+    const m = new Uint8Array(ad.length + 32); m.set(ad, 0); m.set(cd, ad.length);
+    return { raw: new Uint8Array(a.rawId), cand: candidatasDeFirma(r, s, big(new Uint8Array(await crypto.subtle.digest('SHA-256', m)))) };
+  };
+  const A = await pedir(null), B = await pedir(A.raw);
+  const k = (q) => q[0] + ':' + q[1], vistos = new Set(A.cand.map(k)), comun = B.cand.filter((q) => vistos.has(k(q)));
+  if (comun.length !== 1) throw new Error('No se pudo identificar tu llave. Inténtalo de nuevo.');
+  return { credentialId: b64u(A.raw), qx: comun[0][0], qy: comun[0][1] };
+}
