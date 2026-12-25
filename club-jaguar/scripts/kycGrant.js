@@ -18,7 +18,7 @@ const cedula = (process.env.CED || "").trim();
 if (!cedula) { console.log("sin cedula, no se otorga nada"); process.exit(1); }
 if (!env.RPC_URL || !env.PRIVATE_KEY) { console.log("Faltan RPC_URL o PRIVATE_KEY en .env"); process.exit(1); }
 const docHash = ethers.keccak256(ethers.toUtf8Bytes(cedula + ":" + env.KYC_SECRET));
-const REWARD = "0x0dFD5Feb8B8b183324de4b5f3eF09e88Fd4Ae739"; // FirstListingReward (premios por primera publicación y venta)
+const REWARD = (() => { try { return JSON.parse(fs.readFileSync("deployed-recompensa.json", "utf8")).FirstListingReward; } catch { return "0x0dFD5Feb8B8b183324de4b5f3eF09e88Fd4Ae739"; } })(); // módulo de premios vigente (lo escribe recompensa.js)
 
 (async () => {
   const p = new ethers.JsonRpcProvider(env.RPC_URL, 137, { staticNetwork: true });
@@ -43,6 +43,10 @@ const REWARD = "0x0dFD5Feb8B8b183324de4b5f3eF09e88Fd4Ae739"; // FirstListingRewa
     catch (e) { console.log("no se pudo registrar la cedula en los premios:", e.shortMessage || e.message); }
   }
 
+  try { // premio de Navidad: elegible si la cédula se registró entre el 25-dic-2026 00:00 y el 26-dic 00:00 (hora de Bogotá)
+    const nv = new ethers.Contract(REWARD, ["function docNavidadOk(bytes32) view returns (bool)", "function docNavidadUsed(bytes32) view returns (bool)"], p);
+    console.log("premio de Navidad:", (await nv.docNavidadUsed(docHash)) ? "ya cobrado" : (await nv.docNavidadOk(docHash)) ? "ELEGIBLE (la persona lo reclama desde su cuenta)" : "no elegible (fuera de la ventana del 25 de diciembre)");
+  } catch { /* módulo sin premio de Navidad */ }
   const envio = ethers.parseEther(pol || "0"); // las cuentas de Club Jaguar pagan el gas con JAG: solo se envía POL si lo pides
   if (envio > 0n && (await p.getBalance(wallet)) < envio) { await (await w.sendTransaction({ to: wallet, value: envio })).wait(); console.log("POL enviado"); }
   console.log("saldo POL:", ethers.formatEther(await p.getBalance(wallet)));

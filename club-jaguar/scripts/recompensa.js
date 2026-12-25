@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mocoa — despliega FirstListingReward ($50.000 COP en JAG por la primera publicación y por la primera venta, una vez por cédula) y le da su presupuesto desde la Reserve.
+// Mocoa — despliega FirstListingRewardV2 (premios en JAG, una vez por cédula: primera publicación, primera venta, primera compra de un "busco X" — $50.000 COP cada uno — y el premio de Navidad de $200.000 COP para quien verifique su cédula el 25-dic-2026) y le da su presupuesto desde la Reserve.
 // Ejecutar en ~/mocoa-deploy (usa su .env). Sin --ejecutar: compila, lee precio y saldos, y muestra el plan sin enviar nada.
 //   node recompensa.js                                   simulación
 //   --retirar 0x..  pausa el módulo de premios anterior (approve de la Reserve a 0)
@@ -16,7 +16,7 @@ const args = process.argv.slice(2), EJ = args.includes('--ejecutar');
 const val = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const A = (s) => ethers.getAddress(s.toLowerCase());
 const D = {
-  MARKET: null, // Marketplace v7: se fija abajo (--market 0x.. o deployed-v7.json)
+  MARKET: null, // Marketplace v8: se fija abajo (--market 0x.. o deployed-v7.json)
   KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), PRICE: A('0x519EB5229868D133450E89E6E0b6A3ae150B1713'),
   RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'), ESCROW: A('0x5149e014810c38883B436F54507C5D839634ffA4'), RETRACT: A((() => { try { { const j = JSON.parse(fs.readFileSync('deployed-retracto.json', 'utf8')); return j.RetractWarranty || j.RetractWarrantyV2; } } catch { return '0xb6B2716347cb836C4E17225498a04caebd43c960'; } })()), DEPLOYER: A('0xAabd0aeBA6249fca5E398073791624EAF881Ef0E'),
@@ -25,16 +25,16 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { maximumFractionDigits: 2 });
 (async () => {
   { const mi = args.indexOf('--market'); let m = mi >= 0 ? args[mi + 1] : null;
-    if (!m) { try { m = JSON.parse(fs.readFileSync('deployed-v7.json', 'utf8')).ClubberMarketplaceV7; } catch { /* sin archivo */ } }
-    if (!m || !ethers.isAddress(m)) fallo('Falta el Marketplace v7: usa --market 0x.. o despliega antes con desplegar-v7.js'); D.MARKET = A(m); }
+    if (!m) { try { m = JSON.parse(fs.readFileSync('deployed-v8.json', 'utf8')).ClubberMarketplaceV8; } catch { /* sin archivo */ } }
+    if (!m || !ethers.isAddress(m)) fallo('Falta el Marketplace v8: usa --market 0x.. o despliega antes con desplegar-v8.js'); D.MARKET = A(m); }
   if (!process.env.RPC_URL) fallo('Falta RPC_URL en .env');
-  const f = [path.join(__dirname, 'FirstListingReward.sol'), path.join('contracts', 'FirstListingReward.sol')].find((x) => fs.existsSync(x));
-  if (!f) fallo('No encuentro FirstListingReward.sol');
+  const f = [path.join(__dirname, 'FirstListingRewardV2.sol'), path.join('contracts', 'FirstListingRewardV2.sol')].find((x) => fs.existsSync(x));
+  if (!f) fallo('No encuentro FirstListingRewardV2.sol');
   const out = JSON.parse(solc.compile(JSON.stringify({ language: 'Solidity', sources: { 'R.sol': { content: fs.readFileSync(f, 'utf8') } },
     settings: { optimizer: { enabled: true, runs: 1 }, outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object'] } } } })));
   (out.errors || []).filter((e) => e.severity === 'error').forEach((e) => console.error(e.formattedMessage));
   if ((out.errors || []).some((e) => e.severity === 'error')) fallo('No compiló');
-  const c = out.contracts['R.sol'].FirstListingReward;
+  const c = out.contracts['R.sol'].FirstListingRewardV2;
   console.log(`Compilado: ${c.evm.deployedBytecode.object.length / 2} bytes`);
 
   const p = new ethers.JsonRpcProvider(process.env.RPC_URL, 137, { staticNetwork: true });
@@ -73,9 +73,9 @@ const fmt = (v) => Number(ethers.formatUnits(v, 18)).toLocaleString('es-CO', { m
     const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, dep);
     const dtx = await fab.getDeployTransaction(D.MARKET, D.KYC, D.JAG, D.PRICE, D.RESERVA, minimo, D.DEPLOYER, D.ESCROW, D.RETRACT);
     const m = await dep.sendTransaction({ ...dtx, ...(await opts(dep, dtx)) }); console.log('deploy tx', m.hash);
-    addr = (await m.wait()).contractAddress; console.log('FirstListingReward:', addr);
+    addr = (await m.wait()).contractAddress; console.log('FirstListingRewardV2:', addr);
   }
-  try { fs.writeFileSync('deployed-recompensa.json', JSON.stringify({ FirstListingReward: addr, presupuestoJAG: String(pres), minimoCOP: String(Number(minimo) / 100) }, null, 2)); } catch (e) { console.error('(no se pudo guardar el JSON: ' + e.message + ')'); }
+  try { fs.writeFileSync('deployed-recompensa.json', JSON.stringify({ FirstListingReward: addr, version: 2, presupuestoJAG: String(pres), minimoCOP: String(Number(minimo) / 100) }, null, 2)); } catch (e) { console.error('(no se pudo guardar el JSON: ' + e.message + ')'); }
   try {
     if ((await p.getBalance(res.address)) < ethers.parseEther('0.05')) {
       const t = await dep.sendTransaction({ to: res.address, value: ethers.parseEther('0.1'), type: 0, gasPrice: gp, gasLimit: 21000 });

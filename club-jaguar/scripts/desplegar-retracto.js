@@ -30,6 +30,15 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
   const arb = await viejo.arbitration(); const ver = await viejo.moduleVersion().catch(() => 1n);
   console.log('Módulo de retracto actual del Escrow:', hm, '(versión ' + ver + ')'); console.log('Arbitraje (se reutiliza):', arb);
   if (ver >= 3n) fallo('El Escrow ya usa la versión 3 o superior: no se continúa.');
+  // Comprobación previa de TODO el despliegue (V3 + marketplace v8 + premios V2 + conexiones): si el gas está muy alto o el deployer no
+  // alcanza, se detiene aquí, antes de enviar nada, para no dejar el sistema a medias.
+  { const gi = process.argv.indexOf('--max-gwei'), tope = BigInt(Math.round(Number(gi >= 0 ? process.argv[gi + 1] : 350))) * 10n ** 9n;
+    const crudo = (gp * 100n) / 115n, necesario = 10_500_000n * gp + ethers.parseEther('0.15');
+    console.log(`Gas: ${ethers.formatUnits(crudo, 'gwei')} gwei (tope ${ethers.formatUnits(tope, 'gwei')}). El despliegue completo necesita ≈ ${Number(ethers.formatEther(necesario)).toFixed(2)} POL.`);
+    if (process.env.PRIVATE_KEY) { const dir = new ethers.Wallet(process.env.PRIVATE_KEY).address, bal = await p.getBalance(dir);
+      console.log(`Deployer ${dir}: ${Number(ethers.formatEther(bal)).toFixed(3)} POL`);
+      if (EJ && crudo > tope) fallo('El gas está por encima del tope. Espera a que baje, o repite con --max-gwei N. No se envió nada.');
+      if (EJ && bal < necesario) fallo(`Al deployer le faltan ≈ ${Number(ethers.formatEther(necesario - bal)).toFixed(2)} POL para el despliegue completo. Fondéalo y repite. No se envió nada.`); } }
   if (!EJ) { console.log('\nSimulación: no se envió nada. Usa --ejecutar para desplegar.'); return; }
 
   if (!process.env.PRIVATE_KEY) fallo('Falta PRIVATE_KEY en .env');
