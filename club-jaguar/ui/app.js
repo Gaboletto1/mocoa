@@ -282,16 +282,19 @@ const enviarJag = async () => {
 };
 
 // ── Mi red y fondos ──
+let errorRed = '';
 async function contarReferidos() {
   const k = 'mocoa.red.' + ACC.address, g = store.get(k) || { hasta: 0, hall: [] }; const fin = parseInt(await rpc('eth_blockNumber', []), 16);
-  let b = g.hasta ? g.hasta + 1 : Math.max(0, fin - 4600000), paso = 500000; const mio = ethers.zeroPadValue(ACC.address, 32).toLowerCase(), cand = new Set();
+  let b = g.hasta ? g.hasta + 1 : Math.max(0, fin - 4600000), paso = 1000000; const mio = ethers.zeroPadValue(ACC.address, 32).toLowerCase(), cand = new Set();
+  // Solo los eventos donde aparece tu dirección (filtro por tema en cada posición): la respuesta es pequeña y los servidores públicos la aceptan.
+  const filtros = [[null, mio], [null, null, mio], [null, null, null, mio]];
   while (b <= fin) {
     const hasta = Math.min(b + paso - 1, fin);
     try {
-      const logs = await rpc('eth_getLogs', [{ address: C.REF_REGISTRO, fromBlock: ethers.toQuantity(b), toBlock: ethers.toQuantity(hasta) }]);
-      for (const l of logs) if (l.topics.some((t) => t.toLowerCase() === mio)) for (const t of l.topics) if (t.toLowerCase() !== mio && /^0x0{24}/.test(t)) cand.add(ethers.getAddress('0x' + t.slice(26)));
+      const rs = await Promise.all(filtros.map((topics) => rpc('eth_getLogs', [{ address: C.REF_REGISTRO, fromBlock: ethers.toQuantity(b), toBlock: ethers.toQuantity(hasta), topics }])));
+      for (const logs of rs) for (const l of logs) for (const t of l.topics) if (t.toLowerCase() !== mio && /^0x0{24}/.test(t)) cand.add(ethers.getAddress('0x' + t.slice(26)));
       b = hasta + 1;
-    } catch { paso = Math.floor(paso / 2); if (paso < 2000) return null; }
+    } catch (e) { errorRed = String((e && ((e.info && e.info.error && e.info.error.message) || (e.error && e.error.message) || e.shortMessage || e.message)) || e).slice(0, 120); paso = Math.floor(paso / 2); if (paso < 2000) return null; }
   }
   const hall = new Set(g.hall);
   for (const a of cand) { if (hall.has(a)) continue; try { const r = await rd(C.REF_REGISTRO, 'rr', 'referredBy', [a]); if (r.toLowerCase() === ACC.address.toLowerCase()) hall.add(a); } catch { /* sin lectura */ } }
@@ -318,7 +321,7 @@ async function pintarRed() {
   $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
   const prev = store.get('mocoa.red.' + ACC.address); if (prev) $('red-ref').textContent = `Referidos directos: ${prev.hall.length}`;
   const n = await contarReferidos().catch(() => null);
-  $('red-ref').textContent = n === null ? (prev ? `Referidos directos: ${prev.hall.length} (no pude actualizar ahora)` : 'No pude contar tus referidos: el servidor de lectura limita las consultas. Reintenta más tarde.') : `Referidos directos: ${n}`;
+  $('red-ref').textContent = n === null ? (prev ? `Referidos directos: ${prev.hall.length} (no pude actualizar ahora)` : 'No pude contar tus referidos: el servidor de lectura rechazó la consulta (' + (errorRed || 'sin detalle') + '). Reintenta más tarde.') : `Referidos directos: ${n}`;
 }
 
 // ── Novedades y avisos ──
