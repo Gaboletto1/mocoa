@@ -10,6 +10,9 @@ ORIGEN = "https://gaboletto1.github.io"
 MARKET = "0x9781AD6C1993dA6fe7b68457F5b30Baf501646B6"
 RPC_URLS = "https://polygon-bor-rpc.publicnode.com,https://polygon.llamarpc.com,https://1rpc.io/matic"
 VAPID_PUBLIC = "__VAPID_PUBLIC__"
+REGISTRO = "0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E"
+RESERVA = "0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3"
+JAG = "0x3f216063e9EF667583fb4eA8A9677d6e532ebB94"
 
 # El id del KV lo escribe instalar.sh
 [[kv_namespaces]]

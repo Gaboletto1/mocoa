@@ -4,7 +4,7 @@ set -e
 SHA="${1:?falta el SHA del commit}"; B="https://raw.githubusercontent.com/Gaboletto1/mocoa/$SHA/club-jaguar/avisos"
 mkdir -p ~/mocoa-avisos && cd ~/mocoa-avisos
 for f in worker.js wrangler.toml package.json; do curl -fsSO "$B/$f"; done
-echo "avisos instalar v1"
+echo "avisos instalar v2"
 npm install --no-audit --no-fund >/dev/null
 # Llaves VAPID: la privada nunca se imprime; va directo al secreto del Worker.
 node -e "
@@ -19,5 +19,7 @@ ID=$(echo "$OUT" | grep -oE '[0-9a-f]{32}' | head -1)
 sed -i "s|__KV_ID__|$ID|" wrangler.toml
 npx wrangler deploy 2>&1 | tail -6
 npx wrangler secret put VAPID_PRIVATE < .vapid_priv
+# La URL de Alchemy sale de tu .env y va directo al secreto; no se imprime.
+grep "^RPC_URL=" ~/mocoa-deploy/.env | head -1 | cut -d= -f2- | tr -d '"\r' | npx wrangler secret put ALCHEMY_URL
 shred -u .vapid_priv 2>/dev/null || rm -f .vapid_priv
 echo; echo "LLAVE PÚBLICA (cópiala y pégamela en el chat): $PUB"

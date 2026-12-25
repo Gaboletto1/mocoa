@@ -1,7 +1,7 @@
 // Club Jaguar — avisos de anuncios nuevos por notificación push (Cloudflare Worker).
 // Cada 5 minutos lee el Marketplace; si hay anuncios o búsquedas nuevas, avisa a los Clubbers suscritos.
 // Push SIN contenido cifrado: solo firma VAPID. El service worker pide el texto a GET /novedades.
-import { Interface } from 'ethers';
+import { Interface, getAddress } from 'ethers';
 
 const I = new Interface([
   'function listingCount() view returns (uint256)',
@@ -9,6 +9,8 @@ const I = new Interface([
   'function listings(uint256) view returns (address seller,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,bool active,uint256 stock,string metadataURI)',
   'function getRequest(uint256) view returns ((address buyer,uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 expiresAt,uint256 deposit,uint8 status,address seller,uint256 purchaseId,string metadataURI))',
 ]);
+const IR = new Interface(['function referredBy(address) view returns (address)']);
+const CERO = '0x0000000000000000000000000000000000000000';
 const HOSTS_PUSH = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'push.services.mozilla.com', 'web.push.apple.com', 'notify.windows.com'];
 const b64u = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -61,6 +63,27 @@ async function avisar(env) {
   return { enviados, borrados };
 }
 
+
+// ── Referidos por Clubber ──
+// El registro no permite contar y los RPC públicos limitan getLogs a 50 bloques. Todo referido pasa por la Reserva (bienvenida y premios):
+// se listan sus destinatarios con la API de transferencias de Alchemy (secreto ALCHEMY_URL) y se le pregunta al registro el referidor de cada uno.
+async function transferencias(env, params) {
+  const r = await fetch(env.ALCHEMY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers', params: [params] }) });
+  const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
+}
+async function refrescarRed(env) {
+  const est = JSON.parse(await env.SUBS.get('red') || 'null') || { desde: 0, refs: {}, ts: 0 };
+  let pageKey, maxB = est.desde - 1; const pend = new Set();
+  do {
+    const r = await transferencias(env, { fromBlock: '0x' + est.desde.toString(16), toBlock: 'latest', fromAddress: env.RESERVA, contractAddresses: [env.JAG], category: ['erc20'], excludeZeroValue: true, maxCount: '0x3e8', ...(pageKey ? { pageKey } : {}) });
+    for (const t of r.transfers) { if (t.to) pend.add(getAddress(t.to)); maxB = Math.max(maxB, parseInt(t.blockNum, 16)); }
+    pageKey = r.pageKey;
+  } while (pageKey);
+  for (const a of Object.keys(est.refs)) if (est.refs[a] === CERO) pend.add(a); // los que aún no tenían referidor se vuelven a mirar
+  for (const a of pend) { const [r] = IR.decodeFunctionResult('referredBy', await rpc(env, env.REGISTRO, IR.encodeFunctionData('referredBy', [a]))); est.refs[getAddress(a)] = r.toLowerCase(); }
+  est.desde = maxB + 1; est.ts = Date.now(); await env.SUBS.put('red', JSON.stringify(est)); return { candidatos: Object.keys(est.refs).length };
+}
+
 async function revisar(env) {
   const [nl] = await llamar(env, 'listingCount'), [nr] = await llamar(env, 'requestCount');
   const L = Number(nl), R = Number(nr), prev = JSON.parse(await env.SUBS.get('estado') || 'null');
@@ -79,12 +102,19 @@ async function revisar(env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const u = new URL(req.url), h = cors(env);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
     if (u.pathname === '/novedades' && req.method === 'GET') {
       const t = JSON.parse(await env.SUBS.get('texto') || 'null');
       return json(t || { texto: 'Hay novedades en el Marketplace.', ts: 0 }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+    }
+    if (u.pathname === '/referidos' && req.method === 'GET') {
+      const a = u.searchParams.get('address') || ''; let dir; try { dir = getAddress(a).toLowerCase(); } catch { return json({ error: 'direccion' }, 400, { 'access-control-allow-origin': '*' }); }
+      const est = JSON.parse(await env.SUBS.get('red') || 'null'); const cab = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
+      if (!est) { ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); return json({ n: null, calculando: true }, 200, cab); }
+      if (Date.now() - est.ts > 120000) ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); // se actualiza sola al consultar
+      return json({ n: Object.values(est.refs).filter((r) => r === dir).length, ts: est.ts }, 200, cab);
     }
     if (req.method !== 'POST' || !['/suscribir', '/baja'].includes(u.pathname)) return json({ error: 'no' }, 404, h);
     if (req.headers.get('origin') !== env.ORIGEN) return json({ error: 'origen' }, 403, h);
@@ -96,5 +126,8 @@ export default {
     await env.SUBS.put(k, JSON.stringify({ endpoint: b.endpoint, ts: Date.now() }));
     return json({ ok: true }, 200, h);
   },
-  async scheduled(_e, env, ctx) { ctx.waitUntil(revisar(env).then((r) => console.log(JSON.stringify(r))).catch((e) => console.log('error ' + e.message))); },
+  async scheduled(_e, env, ctx) {
+    ctx.waitUntil(revisar(env).then((r) => console.log(JSON.stringify(r))).catch((e) => console.log('error ' + e.message)));
+    ctx.waitUntil(refrescarRed(env).then((r) => console.log(JSON.stringify(r))).catch((e) => console.log('error red ' + e.message)));
+  },
 };
