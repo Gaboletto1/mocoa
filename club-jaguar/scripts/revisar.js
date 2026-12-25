@@ -6,9 +6,9 @@ require('dotenv').config();
 const { ethers } = require('ethers');
 const A = (s) => ethers.getAddress(s.toLowerCase());
 const C = {
-  JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), MARKET: A('0xBf9200d00eBE6583b3BbCa246dBA0e937C7600F4'),
-  REWARD: A('0x0dFD5Feb8B8b183324de4b5f3eF09e88Fd4Ae739'), RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'),
-  ESCROW: A('0x5149e014810c38883B436F54507C5D839634ffA4'), RETRACT: A('0xb6B2716347cb836C4E17225498a04caebd43c960'),
+  JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), MARKET: A('0x9781AD6C1993dA6fe7b68457F5b30Baf501646B6'),
+  REWARD: A('0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884'), RESERVA: A('0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3'),
+  ESCROW: A('0x5149e014810c38883B436F54507C5D839634ffA4'), RETRACT: A('0x95C13A4837945a7E1c1b3D2d4c5BBE05C33b7dbD'),
 };
 // Direcciones vigentes: las que dejaron los scripts de despliegue en esta carpeta (si existen)
 const leer = (f, k) => { try { return A(JSON.parse(require('fs').readFileSync(f, 'utf8'))[k]); } catch { return null; } };
