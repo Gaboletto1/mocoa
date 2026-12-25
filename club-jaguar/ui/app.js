@@ -58,6 +58,7 @@ async function direccion(p) { return rd(C.FACTORY, 'fac', 'getAddress(bytes,byte
 function errorPasskey(e) {
   const n = (e && e.name) || '';
   if (n === 'NotAllowedError') return 'No se pudo crear la cuenta. Revisa esto y vuelve a tocar "Crear mi cuenta": 1) tu teléfono debe tener bloqueo de pantalla activado (huella, rostro, PIN o patrón); 2) abre este enlace en Chrome, no dentro de WhatsApp, Instagram u otra app; 3) cuando aparezca el aviso del teléfono, acéptalo y confirma con tu huella o PIN sin cancelarlo.';
+  if (n === 'UnknownError' || /credential manager/i.test((e && e.message) || '')) return 'Tu teléfono no tiene un gestor de llaves de acceso disponible. Para crear la cuenta: 1) activa el bloqueo de pantalla (huella, PIN o patrón); 2) inicia sesión con una cuenta de Google en el teléfono y deja activo el Gestor de contraseñas de Google (Ajustes > Google > Autocompletar > Servicio de Google); 3) actualiza Chrome y Google Play Services desde Play Store; 4) reinicia el teléfono y vuelve a tocar "Crear mi cuenta". Si sigue igual, prueba con otro teléfono.';
   if (n === 'NotSupportedError') return 'Este teléfono o navegador no admite cuentas con huella o PIN. Prueba con Chrome actualizado y con Google Play Services al día.';
   if (n === 'SecurityError') return 'Abre la página desde el enlace original (gaboletto1.github.io) para poder crear tu cuenta.';
   if (n === 'InvalidStateError') return 'Ya existe una cuenta en este dispositivo. Recarga la página.';
