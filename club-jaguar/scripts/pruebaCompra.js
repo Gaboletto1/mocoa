@@ -32,6 +32,7 @@ const mk = new E.Interface([
 const ERC = ['function balanceOf(address) view returns (uint256)', 'function transfer(address,uint256) returns (bool)', 'function approve(address,uint256) returns (bool)'];
 const ESC = ['function getCore(uint256) view returns (address,address,address,uint256,uint256,uint256,uint256,uint256,uint8,uint8)', 'function unallocated() view returns (uint256)'];
 
+console.log('pruebaCompra v4 (fondeo 2,7M de gas · approve único · entrega marcada)');
 (async () => {
   if (!process.env.RPC_URL || !process.env.PRIVATE_KEY || !process.env.TEST_PRIVATE_KEY) fallo('Faltan RPC_URL, PRIVATE_KEY o TEST_PRIVATE_KEY en .env');
   const p = new E.JsonRpcProvider(process.env.RPC_URL, 137, { staticNetwork: true });
