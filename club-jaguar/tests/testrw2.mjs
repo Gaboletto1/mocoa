@@ -9,7 +9,8 @@ const I = n => new ethers.Interface(K[n].abi);
 const evm = await EVM.create({ common: new Common({ chain: Chain.Mainnet, hardfork: Hardfork.Shanghai }), stateManager: new DefaultStateManager() });
 const A = n => new Address(hexToBytes('0x'+n.toString(16).padStart(40,'0'))); const S = a => a.toString();
 const [OWN,RES,ANA,BOB,CAR,ANA2] = [1,2,3,4,5,6].map(A); const H = n => ethers.keccak256(ethers.toUtf8Bytes(n));
-const blk = () => ({ header:{ timestamp:1_800_000_000n, number:1n, gasLimit:30_000_000n, baseFeePerGas:0n, difficulty:0n, prevRandao:new Uint8Array(32), coinbase:A(0), cliqueSigner:()=>A(0), getBlobGasPrice:()=>0n }});
+let TS = 1_800_000_000n; // reloj de la prueba: se mueve para probar la ventana del 25 de diciembre
+const blk = () => ({ header:{ timestamp:TS, number:1n, gasLimit:30_000_000n, baseFeePerGas:0n, difficulty:0n, prevRandao:new Uint8Array(32), coinbase:A(0), cliqueSigner:()=>A(0), getBlobGasPrice:()=>0n }});
 const dep = async (n,a=[]) => { const r = await evm.runCall({ data: hexToBytes(K[n].bytecode + (a.length?I(n).encodeDeploy(a).slice(2):'')), gasLimit: 12_000_000n, caller: OWN, block: blk() }); if (r.execResult.exceptionError) throw new Error('deploy '+n+': '+r.execResult.exceptionError.error); return r.createdAddress; };
 const call = async (n,to,c,f,a=[]) => { const r = await evm.runCall({ to, caller:c, data: hexToBytes(I(n).encodeFunctionData(f,a)), gasLimit:12_000_000n, block: blk() });
   if (r.execResult.exceptionError) { let w='?'; try { w = ethers.AbiCoder.defaultAbiCoder().decode(['string'],'0x'+bytesToHex(r.execResult.returnValue).slice(10))[0]; } catch {} return { revert:true, why:w }; }
@@ -154,5 +155,47 @@ t('un comprador no cobra otro premio de compra con otra compra (V6)', (await CZ(
 const JZ = A(25); await call('RKyc',kyc,OWN,'set',[S(JZ),true]); await call(R2,rw,OWN,'registrar',[S(JZ),H('h23')]);
 await setP(49,13,JZ,49n); await cerrar(49n,{allowed:true,phase:5});
 t('comprador y vendedor con la misma cédula no cobran (V7)', (await CZ(49,JZ)).why==='V7');
+
+
+// ---- Premio de Navidad: $200.000 COP, una por cédula, para quien verifique su cédula el 25-dic-2026 (hora de Bogotá) ----
+const INI = 1798174800n, FIN = 1798261200n;
+const NA = (n) => A(40+n);
+const reg = async (n, doc, kycOk=true) => { await call('RKyc',kyc,OWN,'set',[S(NA(n)),kycOk]); return call(R2,rw,OWN,'registrar',[S(NA(n)),H(doc)]); };
+const CN = (n) => call(R2,rw,NA(n),'claimNavidad');
+const PN = async (n) => (await call(R2,rw,OWN,'puedeReclamarNavidad',[S(NA(n))])).ret[0];
+await call('PTok',tok,RES,'approve',[S(rw), 1_000_000n*E18]); await call('RPrice',pr,OWN,'set',[14716n]);
+const qn = 20_000_000n*E18/14716n;
+t('quoteNavidad = $200.000 / 147,16 = '+ethers.formatEther(qn)+' JAG', (await call(R2,rw,OWN,'quoteNavidad')).ret[0]===qn);
+t('una cédula registrada antes de la ventana no es elegible (N2)', (await CN(0)).why==='N1' && (await reg(0,'nav-antes')).ok && (await CN(0)).why==='N2' && (await PN(0))===false);
+TS = INI - 1n; await reg(1,'nav-1seg-antes');
+t('un segundo antes de las 00:00 del 25 no cuenta (N2)', (await CN(1)).why==='N2');
+TS = INI; await reg(2,'nav-inicio');
+t('a las 00:00:00 del 25 en Bogotá empieza la ventana', (await PN(2))===true);
+const bn0 = await bal(NA(2));
+t('cobra $200.000 COP en JAG', (await CN(2)).ok && (await bal(NA(2)))-bn0===qn);
+t('no cobra dos veces (N3)', (await CN(2)).why==='N3' && (await PN(2))===false);
+TS = INI + 3600n; await call('RKyc',kyc,OWN,'set',[S(NA(3)),true]);
+t('la misma cédula en otra wallet no cobra de nuevo (N3)', (await call(R2,rw,OWN,'registrar',[S(NA(3)),H('nav-inicio')])).ok && (await CN(3)).why==='N3');
+TS = FIN - 1n; await reg(4,'nav-ultimo-segundo');
+TS = FIN; await reg(5,'nav-fin');
+t('el último segundo del 25 sí cuenta; desde las 00:00 del 26 no', (await PN(4))===true && (await PN(5))===false && (await CN(5)).why==='N2');
+TS = 1_800_000_000n; // ya pasó el 25: quien se verificó ese día puede cobrar después
+const bn4 = await bal(NA(4));
+t('quien se verificó el 25 puede cobrar después, mientras la Reserve tenga presupuesto', (await CN(4)).ok && (await bal(NA(4)))-bn4===qn);
+TS = INI + 10n; await reg(6,'nav-sin-kyc',false);
+t('sin KYC vigente no cobra (R2)', (await CN(6)).why==='R2' && (await PN(6))===false);
+t('sin cédula registrada no cobra (N1)', (await call(R2,rw,A(99),'claimNavidad')).why==='N1');
+await reg(7,'nav-sin-presupuesto'); await call('PTok',tok,RES,'approve',[S(rw), 0n]);
+t('sin presupuesto en la Reserve revierte y no marca la cédula como cobrada', (await CN(7)).revert===true && (await PN(7))===true);
+await call('PTok',tok,RES,'approve',[S(rw), 1_000_000n*E18]);
+t('con presupuesto de nuevo, cobra', (await CN(7)).ok);
+await reg(8,'nav-precio'); await call('RPrice',pr,OWN,'set',[100n]);
+t('si el JAG se desplomara, el tope de 5.000 JAG frena el pago (R4)', (await CN(8)).why==='R4');
+await call('RPrice',pr,OWN,'set',[0n]);
+t('precio cero revierte (R4)', (await CN(8)).why==='R4');
+await call('RPrice',pr,OWN,'set',[29432n]);
+t('si el JAG sube al doble, el premio es la mitad de JAG', (await CN(8)).ok && (await bal(NA(8)))===20_000_000n*E18/29432n);
+await call('RPrice',pr,OWN,'set',[14716n]);
+t('el premio de Navidad no gasta los otros: la cédula sigue libre para publicar, vender y comprar', (await call(R2,rw,OWN,'puedeReclamar',[S(NA(2))])).ret[0]===true && (await call(R2,rw,OWN,'docSaleUsed',[H('nav-inicio')])).ret[0]===false && (await call(R2,rw,OWN,'docBuyUsed',[H('nav-inicio')])).ret[0]===false);
 
 console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);

@@ -7,6 +7,9 @@ pragma solidity ^0.8.20;
 ///         "busco X" (claimBuy, para quien lo publicó). Corrige un fallo del v1: una venta de SERVICIO (paga directo, la fase
 ///         del módulo de retracto queda en Retractable con retracto permitido) nunca podía cobrar el premio; ahora cuenta
 ///         como cobrada cuando el módulo no retiene nada (holdsFor == false).
+///         Además, el PREMIO DE NAVIDAD: $200.000 COP en JAG, una sola vez por cédula, para quien verifique su cédula el 25 de
+///         diciembre de 2026 (hora de Bogotá): lo marca la propia wallet de compliance al registrar la cédula dentro de la
+///         ventana. Se paga desde la Reserve mientras tenga presupuesto, además de los otros premios.
 ///         Recompensa de $50.000 COP en JAG a cada Clubber por su primera publicación en el Marketplace.
 ///         El valor en JAG se calcula al reclamar con el precio vigente del PriceRegistry (igual que las compras del
 ///         Marketplace v6). Se paga desde la wallet de Reserve con el mismo mecanismo de WelcomeModuleV2: la Reserve
@@ -48,17 +51,24 @@ contract FirstListingRewardV2 {
 
     uint256 public constant REWARD_COP_CENTS = 5_000_000;   // $50.000 COP
     uint256 public constant MAX_REWARD_JAG   = 1_000 ether; // tope duro por reclamo si el precio del JAG se desplomara
+    uint256 public constant NAVIDAD_COP_CENTS = 20_000_000;  // $200.000 COP
+    uint256 public constant MAX_NAVIDAD_JAG   = 5_000 ether; // tope duro por reclamo de Navidad
+    uint256 public constant NAVIDAD_INICIO    = 1798174800;  // 25-dic-2026 00:00:00 hora de Bogotá (UTC-5)
+    uint256 public constant NAVIDAD_FIN       = 1798261200;  // 26-dic-2026 00:00:00 hora de Bogotá (exclusive)
     uint256 public constant RATE_SCALE_NOTE  = 1;           // getJAGPrice()[0] viene en centavos de peso por JAG (14716 = $147,16)
 
     IEscrowSt  public immutable escrow;   // para leer el estado de la venta
     IRetractSt public immutable retract;  // para saber si la venta se devolvió por retracto
     mapping(bytes32 => bool)    public docSaleUsed; // la cédula ya cobró su premio por primera venta
+    mapping(bytes32 => bool)    public docNavidadOk;   // la cédula se verificó el 25 de diciembre de 2026
+    mapping(bytes32 => bool)    public docNavidadUsed; // la cédula ya cobró su premio de Navidad
     mapping(bytes32 => bool)    public docBuyUsed;  // la cédula ya cobró su premio por su primera compra completada ("busco X")
     address   public immutable compliance;          // quien registra la cédula de cada wallet (la misma que otorga el KYC)
     mapping(address => bytes32) public docOf;      // wallet -> hash de la cédula
     mapping(bytes32 => bool)    public docUsed;    // la cédula ya cobró su recompensa
 
     event SaleRewarded(address indexed seller, uint256 indexed purchaseId, uint256 jagAmount, uint256 rateCopCents);
+    event NavidadRewarded(address indexed clubber, uint256 jagAmount, uint256 rateCopCents);
     event BuyRewarded(address indexed buyer, uint256 indexed purchaseId, uint256 jagAmount, uint256 rateCopCents);
     event DocRegistered(address indexed wallet, bytes32 indexed docHash);
 
@@ -78,6 +88,7 @@ contract FirstListingRewardV2 {
         require(docHash != bytes32(0), "R7");
         require(!docUsed[docOf[wallet]], "R1");
         docOf[wallet] = docHash;
+        if (block.timestamp >= NAVIDAD_INICIO && block.timestamp < NAVIDAD_FIN) docNavidadOk[docHash] = true;
         emit DocRegistered(wallet, docHash);
     }
 
@@ -113,6 +124,37 @@ contract FirstListingRewardV2 {
         require(jag.transferFrom(reserve, msg.sender, amount), "R6");
         (uint256 rate,,,,) = prices.getJAGPrice();
         emit Rewarded(msg.sender, listingId, amount, rate);
+    }
+
+    // ---- Premio de Navidad ----
+
+    /// @notice JAG que se pagarían hoy por el premio de Navidad ($200.000 COP). Solo lectura.
+    function quoteNavidad() public view returns (uint256) {
+        (uint256 rate,,,,) = prices.getJAGPrice();
+        require(rate > 0, "R4");
+        uint256 amount = (NAVIDAD_COP_CENTS * 1 ether) / rate;
+        require(amount > 0 && amount <= MAX_NAVIDAD_JAG, "R4");
+        return amount;
+    }
+
+    /// @notice ¿Esta wallet puede cobrar hoy el premio de Navidad? (cédula verificada el 25-dic, KYC vigente y aún sin cobrar)
+    function puedeReclamarNavidad(address wallet) public view returns (bool) {
+        bytes32 d = docOf[wallet];
+        return d != bytes32(0) && docNavidadOk[d] && !docNavidadUsed[d] && kyc.hasLevel(wallet, 1);
+    }
+
+    /// @notice Cobra el premio de Navidad. Una sola vez por cédula.
+    function claimNavidad() external returns (uint256 amount) {
+        bytes32 d = docOf[msg.sender];
+        require(d != bytes32(0), "N1");
+        require(docNavidadOk[d], "N2");      // la cédula no se verificó el 25 de diciembre
+        require(!docNavidadUsed[d], "N3");
+        require(kyc.hasLevel(msg.sender, 1), "R2");
+        amount = quoteNavidad();
+        docNavidadUsed[d] = true;
+        require(jag.transferFrom(reserve, msg.sender, amount), "R6");
+        (uint256 rate,,,,) = prices.getJAGPrice();
+        emit NavidadRewarded(msg.sender, amount, rate);
     }
 
     // ---- Premios por una compra completada: primera venta (vendedor) y primera compra de un "busco X" (comprador) ----

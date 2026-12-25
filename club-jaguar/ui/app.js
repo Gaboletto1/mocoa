@@ -18,7 +18,8 @@ const ABI = {
   es: ['function markDelivered(uint256)', 'function getCore(uint256) view returns (address buyer,address realBuyer,address seller,uint256 amount,uint256 sellerAmount,uint256 feeProtocol,uint256 feeSocial,uint256 feeArbitration,uint8 status,uint8 kycRequired)'],
   rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)', 'function retractService(uint256,bytes32)', 'function settlePreRetract(uint256)', 'function preRetracted(uint256) view returns (bool)'],
   rr: ['function accrued(address) view returns (uint256)', 'function withdraw()', 'function referredBy(address) view returns (address)'],
-  rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)', 'function puedeReclamarCompra(uint256,address) view returns (bool)', 'function claimBuy(uint256) returns (uint256)'],
+  rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)', 'function puedeReclamarCompra(uint256,address) view returns (bool)', 'function claimBuy(uint256) returns (uint256)',
+    'function puedeReclamarNavidad(address) view returns (bool)', 'function claimNavidad() returns (uint256)', 'function quoteNavidad() view returns (uint256)'],
   mk: ['function updateListing(uint256 listingId,uint256 priceCOPCents,uint256 stock,string metadataURI,bool active)', 'function createListing(uint256 priceCOPCents,uint8 kycLevelRequired,uint8 category,uint8 condition,uint256 extendedWarrantyDays,bool requiresWarning,uint256 quantity,string metadataURI) returns (uint256)',
     'function purchase(uint256 listingId,uint256 feeArbitrationBPS,uint256 deliverySeconds,uint256 maxPriceJAG) returns (uint256)',
     'function quote(uint256) view returns (uint256)',
@@ -226,6 +227,22 @@ async function pintarPremio() {
   const el = $('premio'); if (!el) return;
   const q = await premioDisponible();
   el.textContent = q ? `Tu primera publicación te regala $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG (≈ ${fmt(q)} JAG), con un anuncio de al menos $${Number(C.REWARD_MIN_COP || 0).toLocaleString('es-CO')} COP.` : '';
+}
+// Premio de Navidad: $200.000 COP en JAG, una vez por cédula, para quien verifique su cédula el 25-dic-2026 (el módulo lo confirma).
+const NAVIDAD_FIN = 1798261200; // 26-dic-2026 00:00 hora de Bogotá
+const reclamarNavidad = accion('Reclamando tu premio de Navidad', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimNavidad', []) }]));
+async function pintarNavidad() {
+  const an = $('navidad-anuncio'), tx = $('navidad'), bt = $('b-navidad'); an.hidden = true; tx.textContent = ''; bt.hidden = true;
+  if (!C.NAVIDAD || !C.REWARD) return;
+  const cop = Number(C.NAVIDAD_COP || 200000).toLocaleString('es-CO');
+  if (Date.now() / 1000 < NAVIDAD_FIN) { an.hidden = false; an.textContent = `🎄 El 25 de diciembre: verifica tu cuenta y recibe $${cop} COP en JAG, además de tu JAG de bienvenida. Un premio por cédula, hasta agotar existencias.`; }
+  if (!ACC) return;
+  try {
+    const puede = await rd(C.REWARD, 'rw', 'puedeReclamarNavidad', [ACC.address]); if (!puede) return;
+    const [q, alw, bal] = await Promise.all([rd(C.REWARD, 'rw', 'quoteNavidad'), rd(C.JAG, 'jag', 'allowance', [C.RESERVA, C.REWARD]), rd(C.JAG, 'jag', 'balanceOf', [C.RESERVA])]);
+    if (alw < q || bal < q) { tx.textContent = '🎄 Tu premio de Navidad ya no tiene presupuesto: se agotó.'; return; }
+    tx.textContent = `🎄 Tienes un premio de Navidad: $${cop} COP en JAG (≈ ${fmt(q)} JAG).`; bt.hidden = false;
+  } catch { /* sin lectura */ }
 }
 async function comprar(id) {
   const q = await rd(C.MARKET, 'mk', 'quote', [id]); // JAG que cuesta hoy, según el protocolo
@@ -449,7 +466,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {});
+  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
@@ -466,7 +483,7 @@ async function pintar() {
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
   $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
-  $('b-tipo').innerHTML = $('p-tipo').innerHTML; $('b-publicar-busco').onclick = publicarBusqueda;
+  $('b-tipo').innerHTML = $('p-tipo').innerHTML; $('b-publicar-busco').onclick = publicarBusqueda; $('b-navidad').onclick = reclamarNavidad;
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
   await pintar();

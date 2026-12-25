@@ -7,7 +7,7 @@ const app = fs.readFileSync(UI + '/app.js', 'utf8');
 const ABI = new Function('return ' + app.match(/const ABI = (\{[\s\S]*?\n\});\nconst iface/)[1])();
 const all = Object.values(ABI).flat();
 const I = new ethers.Interface([...new Set(all)]);
-const cfg = JSON.parse(fs.readFileSync(UI + '/config.json', 'utf8')); cfg.BUSCO = true;
+const cfg = JSON.parse(fs.readFileSync(UI + '/config.json', 'utf8')); cfg.BUSCO = true; cfg.NAVIDAD = true;
 const YO = '0x00000000000000000000000000000000000000a1', OTRO = '0x00000000000000000000000000000000000000b2';
 const ahora = Math.floor(Date.now() / 1000);
 const meta = (o) => 'data:application/json;base64,' + Buffer.from(JSON.stringify(o)).toString('base64');
@@ -25,7 +25,7 @@ const respuesta = (to, data) => {
   const n = f.name, a = f.args;
   const out = {
     requestCount: [BigInt(reqs.length)], getRequest: n === 'getRequest' ? [reqs[Number(a[0])]] : null, quoteRequest: [4n * E18], listingCount: [0n], purchaseCount: [0n],
-    balanceOf: [100n * E18], allowance: [ethers.MaxUint256], getLevel: [1], claimed: [true], getJAGPrice: [14716n, 0n, 0n, 0n, 0n], accrued: [0n],
+    balanceOf: [100000n * E18], puedeReclamarNavidad: [true], quoteNavidad: [1359n * E18], allowance: [ethers.MaxUint256], getLevel: [1], claimed: [true], getJAGPrice: [14716n, 0n, 0n, 0n, 0n], accrued: [0n],
     getNonce: [0n], getUserOpHash: [ethers.id('h')], status: [0n, ethers.ZeroHash], guardiansOf: [[], 0], recoveryModule: [ethers.ZeroAddress],
     canClaim: [false], puedeReclamar: [false], quote: [3397n * E18],
   }[n];
@@ -74,10 +74,14 @@ const respuesta = (to, data) => {
   await pg.click('#b-publicar-busco'); await pg.waitForTimeout(3000);
   res.dialogoPublicar = dialogos[2];
   const cd3 = enviados[0]; if (cd3) { const ex = new ethers.Interface(['function execute(address,uint256,bytes)', 'function executeBatch(address[],uint256[],bytes[])']); const t = ex.parseTransaction({ data: cd3 }); const datas = t.name === 'execute' ? [t.args[2]] : [...t.args[2]]; res.llamadasPublicar = datas.map((d) => { const p = I.parseTransaction({ data: d }); if (p.name === 'createRequest') { const n = p.args[0]; return 'createRequest(precio=' + n.priceCOPCents + ',kyc=' + n.kycLevelRequired + ',cat=' + n.category + ',cond=' + n.condition + ',arb=' + n.feeArbitrationBPS + ',entrega=' + n.deliverySeconds + ',vigencia=' + n.validitySeconds + ',meta=' + JSON.parse(Buffer.from(n.metadataURI.split(',')[1], 'base64').toString()).titulo + ')'; } return p.name + '(' + p.args.map(String).join(',') + ')'; }); }
+  res.navidad = await pg.evaluate(() => ({ texto: document.getElementById('navidad').textContent, boton: !document.getElementById('b-navidad').hidden }));
+  enviados.length = 0; await pg.click('#b-navidad'); await pg.waitForTimeout(2500);
+  { const cdN = enviados[0]; if (cdN) { const ex = new ethers.Interface(['function execute(address,uint256,bytes)', 'function executeBatch(address[],uint256[],bytes[])']); const t = ex.parseTransaction({ data: cdN }); const datas = t.name === 'execute' ? [t.args[2]] : [...t.args[2]]; res.llamadasNavidad = datas.map((d) => { const p = I.parseTransaction({ data: d }); return p.name + '(' + p.args.map(String).join(',') + ')'; }); } }
   res.errs = errs;
   // con BUSCO apagado no se ve nada
   cfg.BUSCO = false; await pg.reload(); await pg.waitForTimeout(2000);
-  res.apagado = await pg.evaluate(() => ({ seBusca: !document.getElementById('se-busca').hidden, buscar: !document.getElementById('buscar').hidden }));
+  cfg.NAVIDAD = false; await pg.reload(); await pg.waitForTimeout(2000);
+  res.apagado = await pg.evaluate(() => ({ seBusca: !document.getElementById('se-busca').hidden, buscar: !document.getElementById('buscar').hidden, navidadBoton: !document.getElementById('b-navidad').hidden, navidadTexto: document.getElementById('navidad').textContent }));
   console.log(JSON.stringify(res, (k, v) => typeof v === 'bigint' ? v.toString() : v, 1));
   await b.close();
 })();
