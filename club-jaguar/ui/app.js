@@ -228,14 +228,14 @@ async function pintarPremio() {
   const q = await premioDisponible();
   el.textContent = q ? `Tu primera publicación te regala $${Number(C.REWARD_COP || 50000).toLocaleString('es-CO')} COP en JAG (≈ ${fmt(q)} JAG), con un anuncio de al menos $${Number(C.REWARD_MIN_COP || 0).toLocaleString('es-CO')} COP.` : '';
 }
-// Premio de Navidad: $200.000 COP en JAG, una vez por cédula, para quien verifique su cédula el 25-dic-2026 (el módulo lo confirma).
+// Premio de Navidad: $200.000 COP en JAG, una vez por cédula, para quien verifique su cédula desde el despliegue del módulo hasta el 25-dic-2026 (el módulo lo confirma).
 const NAVIDAD_FIN = 1798261200; // 26-dic-2026 00:00 hora de Bogotá
 const reclamarNavidad = accion('Reclamando tu premio de Navidad', () => enviar([{ to: C.REWARD, data: iface.rw.encodeFunctionData('claimNavidad', []) }]));
 async function pintarNavidad() {
   const an = $('navidad-anuncio'), tx = $('navidad'), bt = $('b-navidad'); an.hidden = true; tx.textContent = ''; bt.hidden = true;
   if (!C.NAVIDAD || !C.REWARD) return;
   const cop = Number(C.NAVIDAD_COP || 200000).toLocaleString('es-CO');
-  if (Date.now() / 1000 < NAVIDAD_FIN) { an.hidden = false; an.textContent = `🎄 El 25 de diciembre: verifica tu cuenta y recibe $${cop} COP en JAG, además de tu JAG de bienvenida. Un premio por cédula, hasta agotar existencias.`; }
+  if (Date.now() / 1000 < NAVIDAD_FIN) { an.hidden = false; an.textContent = `🎄 Hasta el 25 de diciembre: verifica tu cuenta y recibe $${cop} COP en JAG, además de tu JAG de bienvenida. Un premio por cédula, hasta agotar existencias.`; }
   if (!ACC) return;
   try {
     const puede = await rd(C.REWARD, 'rw', 'puedeReclamarNavidad', [ACC.address]); if (!puede) return;

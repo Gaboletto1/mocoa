@@ -53,7 +53,7 @@ contract FirstListingRewardV2 {
     uint256 public constant MAX_REWARD_JAG   = 1_000 ether; // tope duro por reclamo si el precio del JAG se desplomara
     uint256 public constant NAVIDAD_COP_CENTS = 20_000_000;  // $200.000 COP
     uint256 public constant MAX_NAVIDAD_JAG   = 5_000 ether; // tope duro por reclamo de Navidad
-    uint256 public constant NAVIDAD_INICIO    = 1798174800;  // 25-dic-2026 00:00:00 hora de Bogotá (UTC-5)
+    uint256 public immutable NAVIDAD_INICIO;                // la ventana abre en el momento del despliegue (24-dic-2026, antes de las 00:00 del 25)
     uint256 public constant NAVIDAD_FIN       = 1798261200;  // 26-dic-2026 00:00:00 hora de Bogotá (exclusive)
     uint256 public constant RATE_SCALE_NOTE  = 1;           // getJAGPrice()[0] viene en centavos de peso por JAG (14716 = $147,16)
 
@@ -80,6 +80,7 @@ contract FirstListingRewardV2 {
         compliance = _compliance;
         market = IMarketV7(_market); kyc = IKyc(_kyc); jag = IJagToken(_jag); prices = IPrices(_prices);
         reserve = _reserve; minListingCopCents = _minListingCopCents;
+        NAVIDAD_INICIO = block.timestamp;
     }
 
     /// @notice La wallet de compliance asocia la cédula (hash) a la wallet al otorgar el KYC. No se puede cambiar tras cobrar.
