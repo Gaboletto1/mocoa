@@ -246,6 +246,34 @@ const enviarJag = async () => {
   if (!confirm(`Vas a enviar ${fmt(monto)} JAG a ${para}.\n\nEs una transferencia directa: no tiene garantía ni retracto y no se puede deshacer. Si es una compra, usa el Mercado.\n\n¿Confirmas?`)) return;
   await accion('Enviando tus JAG', async () => { await enviar([{ to: C.JAG, data: iface.jag.encodeFunctionData('transfer', [para, monto]) }]); $('e-monto').value = ''; })();
 };
+
+// ── Mi red y fondos ──
+async function contarReferidos() {
+  const k = 'mocoa.red.' + ACC.address, g = store.get(k) || { hasta: 0, hall: [] }; const fin = parseInt(await rpc('eth_blockNumber', []), 16);
+  let b = g.hasta ? g.hasta + 1 : Math.max(0, fin - 4600000), paso = 500000; const mio = ethers.zeroPadValue(ACC.address, 32).toLowerCase(), cand = new Set();
+  while (b <= fin) {
+    const hasta = Math.min(b + paso - 1, fin);
+    try {
+      const logs = await rpc('eth_getLogs', [{ address: C.REF_REGISTRO, fromBlock: ethers.toQuantity(b), toBlock: ethers.toQuantity(hasta) }]);
+      for (const l of logs) if (l.topics.some((t) => t.toLowerCase() === mio)) for (const t of l.topics) if (t.toLowerCase() !== mio && /^0x0{24}/.test(t)) cand.add(ethers.getAddress('0x' + t.slice(26)));
+      b = hasta + 1;
+    } catch { paso = Math.floor(paso / 2); if (paso < 2000) return null; }
+  }
+  const hall = new Set(g.hall);
+  for (const a of cand) { if (hall.has(a)) continue; try { const r = await rd(C.REF_REGISTRO, 'rr', 'referredBy', [a]); if (r.toLowerCase() === ACC.address.toLowerCase()) hall.add(a); } catch { /* sin lectura */ } }
+  store.set(k, { hasta: fin, hall: [...hall] }); return hall.size;
+}
+async function pintarRed() {
+  if (!ACC || !C.TREASURY) return;
+  const bal = (a) => rd(C.JAG, 'jag', 'balanceOf', [a]).catch(() => null);
+  const [t, s, r, acc] = await Promise.all([bal(C.TREASURY), bal(C.SOCIAL_FUND), bal(C.RESERVA), rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null)]);
+  const f = (v) => v === null ? '—' : fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
+  $('red-fondos').innerHTML = `Tesoro: <b>${f(t)}</b><br>Fondo Social: <b>${f(s)}</b><br>Reserva (premios y bienvenidas): <b>${f(r)}</b>`;
+  $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
+  const prev = store.get('mocoa.red.' + ACC.address); if (prev) $('red-ref').textContent = `Referidos directos: ${prev.hall.length}`;
+  const n = await contarReferidos().catch(() => null);
+  $('red-ref').textContent = n === null ? (prev ? `Referidos directos: ${prev.hall.length} (no pude actualizar ahora)` : 'No pude contar tus referidos: el servidor de lectura limita las consultas. Reintenta más tarde.') : `Referidos directos: ${n}`;
+}
 async function pintarInvitacion() {
   if (!ACC || !C.REF_REGISTRO) return;
   $('i-enlace').value = location.origin + location.pathname + '?ref=' + ACC.address;
@@ -510,7 +538,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarNavidad().catch(() => {});
+  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
