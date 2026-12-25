@@ -21,12 +21,14 @@ small{opacity:.75;word-break:break-all}
   <div id="g-aprobar" class="card" hidden><b>Piden tu ayuda para recuperar una cuenta</b><p><small id="g-quien"></small></p><p>Aprueba solo si hablaste con esa persona y confirmaste que es ella.</p><button id="b-aprobar">Sí, es ella: aprobar</button></div>
   <div class="card"><small>Tu cuenta</small><br><small id="dir"></small><h2 id="saldo">—</h2><small id="saldo-cop"></small><p id="paso"></p><p id="navidad"></p><button id="b-navidad" hidden>Reclamar mi premio de Navidad</button>
     <button id="b-verificar" hidden>Pedir verificación</button><button id="b-reclamar" hidden>Reclamar mi JAG de bienvenida</button></div>
+  <div class="card" id="avisos" hidden><small>Recibe una notificación en este teléfono cuando se publique algo nuevo en el Mercado o alguien busque algo.</small><br><button id="b-avisos">🔔 Avisarme de anuncios nuevos</button></div>
   <h2>Invita y gana</h2><div class="card"><small>Quien se una con tu enlace queda como tu referido: ganas una parte de sus compras y ventas, sin costo para él más allá de lo que ya paga.</small>
     <input id="i-enlace" readonly><button id="b-copiar-inv">Copiar mi enlace</button><p id="i-saldo"></p><button id="b-retirar-ref" hidden>Retirar mi saldo de referidos</button></div>
   <h2>Mi red</h2><div class="card" id="red"><p id="red-ref">Contando tus referidos…</p><p id="red-saldo"></p></div>
   <h2>Fondos del ecosistema</h2><div class="card"><small>Verificables en la cadena, en JAG. Solo los ven los Clubbers.</small><p id="red-fondos">Leyendo…</p><small>Del cobro del protocolo, el 75 % va al Tesoro y el 25 % al Fondo Social, que se reparte 50 % Emprendimientos, 30 % Amazonía y 20 % Habitantes de calle.</small></div>
   <h2>Enviar JAG</h2><div class="card"><small>Transferencia directa a otra cuenta. No tiene garantía ni retracto y no se puede deshacer: si es una compra, usa el Mercado.</small>
     <input id="e-para" placeholder="Dirección de destino (0x…)"><input id="e-monto" inputmode="decimal" placeholder="Cantidad de JAG"><button id="b-enviar">Enviar JAG</button></div>
+  <div id="novedades" class="aviso ok" hidden></div>
   <h2>Mercado</h2><div id="lista"></div>
   <section id="se-busca" hidden><h2>Se busca</h2><small>Personas que buscan algo y ya dejaron el pago en garantía. Si lo tienes, acepta y entrega.</small><div id="lista-busco"></div>
   <section id="buscar" hidden><div class="card"><strong>¿Buscas algo? Publícalo</strong><br><small>Publica lo que necesitas y cuánto pagas (una unidad). Dejas el pago en garantía más un margen: cuando alguien acepte se cobra solo lo necesario y el resto vuelve a ti; si cancelas o vence, recuperas todo. La compra tiene el mismo retracto y garantía que cualquier otra, y si termina completada puedes reclamar un premio en JAG.</small>
@@ -54,5 +56,5 @@ small{opacity:.75;word-break:break-all}
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=35"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=36"></script>
 </body></html>

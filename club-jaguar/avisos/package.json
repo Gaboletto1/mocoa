@@ -1,0 +1,1 @@
+{ "name": "club-jaguar-avisos", "private": true, "type": "module", "dependencies": { "ethers": "^6.13.0" }, "devDependencies": { "wrangler": "^4" } }

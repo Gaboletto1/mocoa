@@ -1,0 +1,17 @@
+name = "club-jaguar-avisos"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+ORIGEN = "https://gaboletto1.github.io"
+MARKET = "0x9781AD6C1993dA6fe7b68457F5b30Baf501646B6"
+RPC_URLS = "https://polygon-bor-rpc.publicnode.com,https://polygon.llamarpc.com,https://1rpc.io/matic"
+VAPID_PUBLIC = "__VAPID_PUBLIC__"
+
+# El id del KV lo escribe instalar.sh
+[[kv_namespaces]]
+binding = "SUBS"
+id = "__KV_ID__"

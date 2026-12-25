@@ -287,6 +287,39 @@ async function pintarRed() {
   const n = await contarReferidos().catch(() => null);
   $('red-ref').textContent = n === null ? (prev ? `Referidos directos: ${prev.hall.length} (no pude actualizar ahora)` : 'No pude contar tus referidos: el servidor de lectura limita las consultas. Reintenta más tarde.') : `Referidos directos: ${n}`;
 }
+
+// ── Novedades y avisos ──
+async function pintarNovedades() {
+  const el = $('novedades'); if (!ACC || !C.MARKET) { el.hidden = true; return; }
+  const nl = Number(await rd(C.MARKET, 'mk', 'listingCount')), nr = C.BUSCO ? Number(await rd(C.MARKET, 'mk', 'requestCount')) : 0;
+  const k = 'mocoa.vistos', v = store.get(k); if (!v) { store.set(k, { l: nl, r: nr }); el.hidden = true; return; } // primera visita: fija la base
+  const dl = Math.max(0, nl - v.l), dr = Math.max(0, nr - v.r); if (!dl && !dr) { el.hidden = true; return; }
+  const t = [dl ? `${dl} ${dl === 1 ? 'publicación nueva' : 'publicaciones nuevas'}` : '', dr ? `${dr} ${dr === 1 ? 'búsqueda nueva' : 'búsquedas nuevas'}` : ''].filter(Boolean).join(' y ');
+  el.replaceChildren(document.createTextNode('🆕 ' + t + ' desde tu última visita. '), Object.assign(document.createElement('button'), { textContent: 'Entendido', onclick: () => { store.set(k, { l: nl, r: nr }); el.hidden = true; } }));
+  el.hidden = false;
+}
+const avisosOK = () => !!(C.AVISOS_URL && C.VAPID_PUBLIC && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+async function pintarAvisos() {
+  const c = $('avisos'); c.hidden = !(ACC && avisosOK()); if (c.hidden) return;
+  const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+  $('b-avisos').textContent = sub ? '🔕 Dejar de recibir avisos' : '🔔 Avisarme de anuncios nuevos';
+}
+async function alternarAvisos() {
+  try {
+    let reg = await navigator.serviceWorker.getRegistration(); let sub = reg && await reg.pushManager.getSubscription();
+    const post = (ruta, endpoint) => fetch(C.AVISOS_URL + ruta, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint }) }).then((r) => { if (!r.ok) throw new Error('El servicio de avisos respondió ' + r.status); });
+    if (sub) { await post('/baja', sub.endpoint).catch(() => {}); await sub.unsubscribe(); aviso('Listo: no recibirás más avisos.', 'ok'); }
+    else {
+      if ((await Notification.requestPermission()) !== 'granted') return aviso('Las notificaciones están bloqueadas. Actívalas para este sitio en los ajustes de tu navegador y vuelve a tocar el botón.', 'error');
+      reg = await navigator.serviceWorker.register('./sw.js?u=' + encodeURIComponent(C.AVISOS_URL)); await navigator.serviceWorker.ready;
+      const clave = Uint8Array.from(atob(C.VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: clave });
+      try { await post('/suscribir', sub.endpoint); } catch (e) { await sub.unsubscribe(); throw e; }
+      aviso('Listo: te avisaremos cuando haya anuncios nuevos.', 'ok');
+    }
+    await pintarAvisos();
+  } catch (e) { aviso('No se pudo activar los avisos: ' + (e.message || e) + ' Abre la página en Chrome (no dentro de WhatsApp) e inténtalo de nuevo.', 'error'); }
+}
 async function pintarInvitacion() {
   if (!ACC || !C.REF_REGISTRO) return;
   $('i-enlace').value = location.origin + location.pathname + '?ref=' + ACC.address;
@@ -551,7 +584,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNavidad().catch(() => {});
+  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
@@ -567,7 +600,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-crear-local').onclick = crearCuentaLocal; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
+  $('b-avisos').onclick = alternarAvisos; $('b-crear').onclick = crearCuenta; $('b-crear-local').onclick = crearCuentaLocal; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('b-tipo').innerHTML = $('p-tipo').innerHTML; $('b-publicar-busco').onclick = publicarBusqueda; $('b-navidad').onclick = reclamarNavidad;
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
