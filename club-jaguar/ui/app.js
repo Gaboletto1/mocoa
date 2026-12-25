@@ -162,6 +162,7 @@ const publicar = accion('Publicando', async () => {
   const meta = { titulo: $('p-titulo').value.trim(), descripcion: $('p-desc').value.trim() };
   const defectos = $('p-defectos').value.trim(); if (defectos) meta.defectos = defectos;
   const ubic = $('p-ubicacion').value.trim(); if (ubic) meta.ubicacion = ubic;
+  const wa = $('p-whatsapp').value.trim(); if (wa) { if (!normalizaWA(wa)) throw new Error('Escribe tu WhatsApp con 10 dígitos, por ejemplo 3001234567'); meta.whatsapp = normalizaWA(wa); }
   if (t[2] === 1) meta.digital = true; // etiqueta informativa: el contrato lo trata como Servicio
   if (!meta.titulo || centavos <= 0n) throw new Error('Pon un título y un precio en pesos');
   const cantidad = Math.round(Number($('p-cantidad').value || 1));
@@ -339,6 +340,9 @@ function pintarSaldo() {
 }
 const tarjeta = (titulo, texto) => { const d = document.createElement('div'); d.className = 'card'; const h = document.createElement('b'); h.textContent = titulo; const p = document.createElement('p'); p.textContent = texto; d.append(h, p); return d; };
 const boton = (d, t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; d.append(x); };
+// Contacto por WhatsApp: el número es opcional, lo escribe quien publica y queda visible en el anuncio (es público en la cadena).
+const normalizaWA = (v) => { const d = String(v || '').replace(/\D/g, ''); if (/^3\d{9}$/.test(d)) return '57' + d; if (/^573\d{9}$/.test(d)) return d; return /^\d{10,15}$/.test(d) ? d : null; };
+const botonWA = (d, m, texto, rotulo) => { const n = normalizaWA(m && m.whatsapp); if (!n) return; boton(d, rotulo, () => window.open(`https://wa.me/${n}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener')); };
 const uriDe = (m) => 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(JSON.stringify(m))));
 
 // ── "Busco X": anuncios de compra con el pago bloqueado en garantía (Marketplace v8) ──
@@ -347,6 +351,7 @@ const publicarBusqueda = async () => {
   const pesos = Math.round(Number($('b-cop').value || 0)), centavos = BigInt(pesos) * 100n;
   const meta = { titulo: $('b-titulo').value.trim(), descripcion: $('b-desc').value.trim() };
   const ubic = $('b-ubicacion').value.trim(); if (ubic) meta.ubicacion = ubic;
+  const wa = $('b-whatsapp').value.trim(); if (wa) { if (!normalizaWA(wa)) { aviso('Escribe tu WhatsApp con 10 dígitos, por ejemplo 3001234567.', 'error'); return; } meta.whatsapp = normalizaWA(wa); }
   if (t[2] === 1) meta.digital = true;
   if (!meta.titulo || centavos <= 0n) { aviso('Pon qué buscas y cuánto pagas en pesos.', 'error'); return; }
   let dep; try { dep = await rd(C.MARKET, 'mk', 'quoteRequest', [ACC.address, centavos, C.FEE_ARB_BPS]); } catch { aviso('No se pudo calcular el depósito ahora; intenta de nuevo.', 'error'); return; }
@@ -380,6 +385,7 @@ async function busquedas() {
     const d = tarjeta('🔎 Se busca: ' + (m.titulo || `Búsqueda ${id}`), (m.descripcion || '') + (m.digital ? ' · 💻 Servicio digital' : '') + (m.ubicacion ? ' · 📍 ' + m.ubicacion : '') + ` · Paga ${cop(pesos)} COP${jag} · ${vencida ? 'VENCIDA' : 'Vigente hasta ' + new Date(Number(r.expiresAt) * 1000).toLocaleDateString('es-CO')}` + (mio ? ' · TU BÚSQUEDA' : ''));
     if (mio) boton(d, vencida ? 'Recuperar mi depósito' : 'Cancelar y recuperar mi depósito', () => cancelarBusqueda(id));
     else if (ACC && !vencida) boton(d, 'Lo tengo: aceptar', () => aceptarBusqueda(id, m.titulo || `Búsqueda ${id}`, pesos));
+    if (!mio && !vencida) botonWA(d, m, `Hola, vi tu búsqueda "${m.titulo || 'en Club Jaguar'}" en Club Jaguar y creo que puedo ayudarte.`, '💬 Escribir al comprador');
     cont.append(d); hay++;
   }
   if (!hay) cont.textContent = 'Nadie busca nada por ahora.';
@@ -400,6 +406,7 @@ async function mercado() {
     if (esComprador) {
       const d = tarjeta(m.titulo || `Publicación ${lid}`, `Tu compra · ${cop(Number(l.priceCOPCents) / 100)} COP · pagaste ${fmt(b.priceJAG)} JAG`);
       boton(d, 'Ya lo recibí', () => confirmar(pid)); boton(d, 'Reclamar mi compra', () => reclamarItem(pid));
+      botonWA(d, m, `Hola, te compré "${m.titulo || 'tu anuncio'}" en Club Jaguar y quiero coordinar la entrega.`, '💬 Escribir al vendedor');
       if ([5, 6].includes(Number(l.category)) && C.RETRACT) { // servicios: retracto solo mientras no se haya prestado (el vendedor no marcó entregado)
         let st = null, pre = false;
         try { st = Number((await rd(C.ESCROW, 'es', 'getCore', [b.escrowTxId])).status); pre = await rd(C.RETRACT, 'rt', 'preRetracted', [b.escrowTxId]); } catch { /* sin lectura */ }
@@ -468,6 +475,7 @@ async function mercado() {
         boton(d, 'Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) guardar(id, l, { stock: 0n, activo: false }, 'Eliminando tu anuncio'); });
       } else boton(d, 'Comprar', () => comprar(id));
     }
+    if (!mio) botonWA(d, m, `Hola, vi tu anuncio "${m.titulo || 'en Club Jaguar'}" en Club Jaguar y quiero preguntarte algo.`, '💬 Escribir al vendedor');
     cont.append(d); hay++;
   }
   if (!hay) cont.textContent = 'Aún no hay publicaciones.';
