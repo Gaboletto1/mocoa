@@ -17,6 +17,7 @@ const ABI = {
   ep: ['function getNonce(address,uint192) view returns (uint256)', 'function getUserOpHash((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)) view returns (bytes32)'],
   es: ['function markDelivered(uint256)', 'function getCore(uint256) view returns (address buyer,address realBuyer,address seller,uint256 amount,uint256 sellerAmount,uint256 feeProtocol,uint256 feeSocial,uint256 feeArbitration,uint8 status,uint8 kycRequired)'],
   rt: ['function terms(uint256) view returns (uint8 condition,bool retractAllowed,uint256 extraWarranty,uint256 retractDeadline,uint256 returnDeadline,uint256 warrantyDeadline,uint256 arbFeeBase,uint8 phase)', 'function retract(uint256,bytes32)', 'function claimAfterRetract(uint256)', 'function retractService(uint256,bytes32)', 'function settlePreRetract(uint256)', 'function preRetracted(uint256) view returns (bool)'],
+  sf: ['function balanceEmprendimientos() view returns (uint256)', 'function balanceAmazonia() view returns (uint256)', 'function balanceHabitantes() view returns (uint256)', 'function totalReceived() view returns (uint256)', 'function totalDistributed() view returns (uint256)'],
   rr: ['function accrued(address) view returns (uint256)', 'function withdraw()', 'function referredBy(address) view returns (address)'],
   rw: ['function claim(uint256) returns (uint256)', 'function puedeReclamar(address) view returns (bool)', 'function puedeReclamarVenta(uint256,address) view returns (bool)', 'function claimSale(uint256) returns (uint256)', 'function quote() view returns (uint256)', 'function puedeReclamarCompra(uint256,address) view returns (bool)', 'function claimBuy(uint256) returns (uint256)',
     'function puedeReclamarNavidad(address) view returns (bool)', 'function claimNavidad() returns (uint256)', 'function quoteNavidad() view returns (uint256)'],
@@ -268,7 +269,14 @@ async function pintarRed() {
   const bal = (a) => rd(C.JAG, 'jag', 'balanceOf', [a]).catch(() => null);
   const [t, s, r, acc] = await Promise.all([bal(C.TREASURY), bal(C.SOCIAL_FUND), bal(C.RESERVA), rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null)]);
   const f = (v) => v === null ? '—' : fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
-  $('red-fondos').innerHTML = `Tesoro: <b>${f(t)}</b><br>Fondo Social: <b>${f(s)}</b><br>Reserva (premios y bienvenidas): <b>${f(r)}</b>`;
+  const q = (m) => rd(C.SOCIAL_FUND, 'sf', m, []).catch(() => null);
+  const [be, ba, bh, tr, td] = await Promise.all([q('balanceEmprendimientos'), q('balanceAmazonia'), q('balanceHabitantes'), q('totalReceived'), q('totalDistributed')]);
+  let bolsas = '';
+  if (be !== null && ba !== null && bh !== null) {
+    const rep = be + ba + bh, sin = s !== null && s > rep ? s - rep : 0n;
+    bolsas = `<br>&nbsp;&nbsp;· Emprendimientos: <b>${f(be)}</b><br>&nbsp;&nbsp;· Amazonía: <b>${f(ba)}</b><br>&nbsp;&nbsp;· Habitantes de calle: <b>${f(bh)}</b>` + (sin > 0n ? `<br>&nbsp;&nbsp;· Por repartir: <b>${f(sin)}</b>` : '') + (tr !== null ? `<br>&nbsp;&nbsp;<small>Recibido en total: ${fmt(tr)} JAG${td !== null ? ' · entregado a beneficiarios: ' + fmt(td) + ' JAG' : ''}</small>` : '');
+  }
+  $('red-fondos').innerHTML = `Tesoro: <b>${f(t)}</b><br>Fondo Social: <b>${f(s)}</b>${bolsas}<br>Reserva (premios y bienvenidas): <b>${f(r)}</b>`;
   $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
   const prev = store.get('mocoa.red.' + ACC.address); if (prev) $('red-ref').textContent = `Referidos directos: ${prev.hall.length}`;
   const n = await contarReferidos().catch(() => null);
