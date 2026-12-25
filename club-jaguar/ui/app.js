@@ -1,5 +1,5 @@
 // Club Jaguar — interfaz mínima. Sin servidor: todo se firma en el dispositivo con la passkey.
-import { crearPasskey, firmar, encodeAssertion, _util } from './passkey.js';
+import { crearPasskey, firmar, encodeAssertion, _util, crearLlaveLocal, desbloquearLlaveLocal, firmarLocal, llaveLocalAbierta, llaveLocalSoportada } from './passkey.js';
 const { ethers } = window;
 const $ = (id) => document.getElementById(id);
 let C, ACC = null, provider;
@@ -70,7 +70,28 @@ async function crearCuenta() {
     const r = await crearPasskey('Clubber', C.RP_ID);
     const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString() };
     p.address = await direccion(p); store.set('mocoa.cuenta', p); ACC = p; aviso('Cuenta creada en este dispositivo.', 'ok'); await pintar();
-  } catch (e) { aviso(errorPasskey(e), 'error'); }
+  } catch (e) { aviso(errorPasskey(e), 'error'); if (llaveLocalSoportada()) { $('llave-local').hidden = false; $('ll-clave').focus(); } }
+}
+// Respaldo garantizado: llave P-256 en el navegador, cifrada con una clave que escribe la persona. Misma verificación on-chain que una passkey.
+async function crearCuentaLocal() {
+  try {
+    const c1 = $('ll-clave').value, c2 = $('ll-clave2').value;
+    if (c1.length < 8) return aviso('La clave debe tener al menos 8 caracteres.', 'error');
+    if (c1 !== c2) return aviso('Las dos claves no coinciden.', 'error');
+    const r = await crearLlaveLocal(c1);
+    const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString(), local: true };
+    p.address = await direccion(p); store.set('mocoa.cuenta', p); ACC = p; $('ll-clave').value = $('ll-clave2').value = '';
+    aviso('Cuenta creada. Guarda bien tu clave: sin ella, y sin guardianes, no se puede recuperar.', 'ok'); await pintar();
+  } catch (e) { aviso('No se pudo crear la cuenta: ' + (e.message || e), 'error'); }
+}
+// Firma según el tipo de cuenta; si la llave local está bloqueada pide la clave una vez por sesión.
+async function firmarCuenta(A, hash) {
+  if (!A.local) return firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID);
+  if (!llaveLocalAbierta(A.credentialId)) {
+    const c = window.prompt('Escribe la clave de tu cuenta para firmar:'); if (!c) throw new Error('Operación cancelada');
+    await desbloquearLlaveLocal(A.credentialId, c);
+  }
+  return firmarLocal(ethers.AbiCoder, A.credentialId, hash, C.RP_ID, location.origin);
 }
 
 // ── UserOp v0.7 ──
@@ -134,7 +155,7 @@ async function enviar(calls, A = ACC) {
   if (dep < reserva) throw new Error(`El depósito del paymaster no alcanza: tiene ${ethers.formatEther(dep)} POL y esta operación reserva ${ethers.formatEther(reserva)} POL.`);
   const packed = empaquetar();
   const hash = await rd(C.ENTRYPOINT, 'ep', 'getUserOpHash', [packed]);
-  const op = armar(await firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID));
+  const op = armar(await firmarCuenta(A, hash));
   const h = await call('eth_sendUserOperation', [op, C.ENTRYPOINT]);
   for (let i = 0; i < 36; i++) { await new Promise((r) => setTimeout(r, 5000)); // ≤12 consultas/min: el bundler público limita a 20/min por IP
     const rc = await call('eth_getUserOperationReceipt', [h]); if (rc) { if (!rc.success) throw new Error('La operación fue rechazada por la red'); return rc; } }
@@ -282,8 +303,13 @@ async function iniciarRecuperacion() {
   try {
     const old = $('r-cuenta').value.trim();
     if (!ethers.isAddress(old)) return aviso('Escribe la dirección de tu cuenta anterior', 'error');
-    const p = await crearPasskey('Clubber', C.RP_ID);
-    store.set('mocoa.recuperacion', { old, credentialId: p.credentialId, qx: p.qx.toString(), qy: p.qy.toString() });
+    let p, local = false;
+    try { p = await crearPasskey('Clubber', C.RP_ID); }
+    catch (e) {
+      if (!llaveLocalSoportada() || !window.confirm('No se pudo usar la huella o el PIN de este teléfono. ¿Quieres proteger tu cuenta recuperada con una clave escrita (mínimo 8 caracteres)?')) throw e;
+      const c = window.prompt('Escribe la clave nueva (mínimo 8 caracteres):'); if (!c) return; p = await crearLlaveLocal(c); local = true;
+    }
+    store.set('mocoa.recuperacion', { old, credentialId: p.credentialId, qx: p.qx.toString(), qy: p.qy.toString(), local });
     await pintar();
   } catch (e) { aviso('No se pudo iniciar: ' + (e.message || e), 'error'); }
 }
@@ -300,7 +326,7 @@ async function pintarRecuperacion() {
   } catch { $('r-estado').textContent = 'No se pudo leer el estado.'; }
 }
 const completarRecuperacion = accion('Completando la recuperación', async () => {
-  const r = store.get('mocoa.recuperacion'); const nuevaClave = { credentialId: r.credentialId, qx: r.qx, qy: r.qy };
+  const r = store.get('mocoa.recuperacion'); const nuevaClave = { credentialId: r.credentialId, qx: r.qx, qy: r.qy, ...(r.local ? { local: true } : {}) };
   const ayuda = { ...nuevaClave, address: await direccion(nuevaClave) }; // cuenta auxiliar con la passkey nueva: solo paga el gas del paso final
   await enviar([{ to: C.RECOVERY, data: iface.rec.encodeFunctionData('execute', [r.old]) }], ayuda);
   ACC = { ...nuevaClave, address: r.old }; store.set('mocoa.cuenta', ACC); store.set('mocoa.recuperacion', null);
@@ -500,7 +526,7 @@ async function pintar() {
 }
 (async () => {
   C = await (await fetch('./config.json')).json(); ACC = store.get('mocoa.cuenta');
-  $('b-crear').onclick = crearCuenta; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
+  $('b-crear').onclick = crearCuenta; $('b-crear-local').onclick = crearCuentaLocal; $('b-recuperar').onclick = iniciarRecuperacion; $('b-completar').onclick = completarRecuperacion; $('b-guardianes').onclick = guardarGuardianes; $('b-aprobar').onclick = aprobarRecuperacion; $('b-cancelar').onclick = cancelarRecuperacion; $('b-copiar').onclick = () => { try { navigator.clipboard.writeText($('r-enlace').value); aviso('Enlace copiado.', 'ok'); } catch { $('r-enlace').select(); } }; $('b-verificar').onclick = pedirVerificacion; $('b-reclamar').onclick = reclamar; $('b-publicar').onclick = publicar; $('b-copiar-inv').onclick = copiarInvitacion; $('b-enviar').onclick = enviarJag; $('b-retirar-ref').onclick = retirarReferidos; $('p-plantilla').onchange = aplicarPlantilla; $('b-plantilla').onclick = guardarPlantilla; $('b-plantilla-borrar').onclick = borrarPlantilla; pintarPlantillas(); $('p-tipo').onchange = pintarNota; pintarNota();
   $('b-tipo').innerHTML = $('p-tipo').innerHTML; $('b-publicar-busco').onclick = publicarBusqueda; $('b-navidad').onclick = reclamarNavidad;
   $('retracto').textContent = C.RETRACTO_TEXTO;
   $('p-cop').oninput = deCopAJag; cargarTasa();
