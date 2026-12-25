@@ -32,6 +32,7 @@ small{opacity:.75;word-break:break-all}
     <input id="b-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Cuánto pagas en pesos (COP)">
     <select id="b-tipo"></select>
     <input id="b-ubicacion" placeholder="Ubicación (ciudad y barrio) donde lo necesitas">
+    <input id="b-whatsapp" inputmode="tel" placeholder="Tu WhatsApp (opcional) para que te escriban"><small>Si lo pones, será visible para todos en la búsqueda.</small>
     <input id="b-garantia" type="number" min="0" placeholder="Días de garantía extra que pides (opcional)">
     <select id="b-dias"><option value="1">Vigente 1 día</option><option value="3">Vigente 3 días</option><option value="7" selected>Vigente 7 días</option><option value="15">Vigente 15 días</option><option value="30">Vigente 30 días</option></select>
     <button id="b-publicar-busco">Publicar mi búsqueda</button></div></section>
@@ -45,10 +46,11 @@ small{opacity:.75;word-break:break-all}
     <select id="p-tipo"><option value="0,0">Producto nuevo</option><option value="0,1">Producto usado</option><option value="0,2">Producto reacondicionado</option><option value="1,0">Perecedero (alimentos, flores)</option><option value="2,0">Hecho a la medida</option><option value="3,0">Digital sellado</option><option value="4,0">Suscripción o periódico</option><option value="5,3">Servicio</option><option value="5,3,1">Servicio digital</option><option value="6,3">Experiencia</option></select><small id="p-nota"></small>
     <input id="p-ubicacion" placeholder="Ubicación (ciudad y barrio) donde está o se entrega">
     <textarea id="p-defectos" rows="2" placeholder="Defectos conocidos (si hay)"></textarea>
+    <input id="p-whatsapp" inputmode="tel" placeholder="Tu WhatsApp (opcional) para que te escriban"><small>Si lo pones, será visible para todos en el anuncio.</small>
     <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button><button id="b-plantilla">Guardar como plantilla</button></div></section>
   <h2>Mis guardianes</h2><div class="card"><small>Personas de confianza (con cuenta en Club Jaguar) que pueden ayudarte a recuperar tu cuenta si pierdes el teléfono. Mínimo 3, aprueban 2.</small>
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=29"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=30"></script>
 </body></html>
