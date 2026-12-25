@@ -36,6 +36,33 @@ const ABI = {
 };
 const iface = Object.fromEntries(Object.entries(ABI).map(([k, v]) => [k, new ethers.Interface(v)]));
 
+
+// ── Diálogos propios: los navegadores internos (Instagram, Facebook…) bloquean confirm() y prompt() y devuelven "cancelado" sin mostrar nada ──
+function modal(texto, { campo = false, def = '', tipo = 'text' } = {}) {
+  return new Promise((ok) => {
+    const f = document.createElement('div'); f.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:99;display:flex;align-items:center;justify-content:center;padding:16px';
+    const c = document.createElement('div'); c.className = 'card'; c.style.cssText = 'max-width:420px;width:100%;max-height:90vh;overflow:auto';
+    const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = texto; c.append(p);
+    let i = null; if (campo) { i = document.createElement('input'); i.type = tipo; i.value = def; i.autocomplete = tipo === 'password' ? 'current-password' : 'off'; c.append(i); }
+    const cerrar = (v) => { f.remove(); ok(v); };
+    const a = Object.assign(document.createElement('button'), { textContent: 'Aceptar', onclick: () => cerrar({ ok: true, valor: i ? i.value : '' }) });
+    const b = Object.assign(document.createElement('button'), { textContent: 'Cancelar', onclick: () => cerrar({ ok: false, valor: '' }) });
+    c.append(a, b); f.append(c); document.body.append(f); if (i) i.focus();
+  });
+}
+const dialogoSi = async (t) => (await modal(t)).ok;
+const pedir = async (t, def = '', tipo = 'text') => { const r = await modal(t, { campo: true, def, tipo }); return r.ok ? r.valor : null; };
+
+
+// Navegadores internos (Instagram, Facebook, TikTok…): no admiten llaves de acceso y guardan los datos aparte de Chrome.
+(() => {
+  if (!/Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Snapchat|Line\//i.test(navigator.userAgent)) return;
+  const el = document.getElementById('inapp'); if (!el) return;
+  el.append(document.createTextNode('Estás en el navegador interno de otra app. Para crear o usar tu cuenta con seguridad, abre este enlace en Chrome: toca los tres puntos ⋮ y elige "Abrir en el navegador". Tu cuenta queda guardada en el navegador donde la creas. '),
+    Object.assign(document.createElement('button'), { textContent: 'Copiar enlace', onclick: () => { try { navigator.clipboard.writeText(location.href); } catch { /* sin portapapeles */ } } }));
+  el.hidden = false;
+})();
+
 // ── Lectura con respaldo entre RPCs ──
 async function rd(addr, k, m, args = []) {
   let err;
@@ -89,7 +116,7 @@ async function crearCuentaLocal() {
 async function firmarCuenta(A, hash) {
   if (!A.local) return firmar(ethers.AbiCoder, A.credentialId, hash, C.RP_ID);
   if (!llaveLocalAbierta(A.credentialId)) {
-    const c = window.prompt('Escribe la clave de tu cuenta para firmar:'); if (!c) throw new Error('Operación cancelada');
+    const c = await pedir('Escribe la clave de tu cuenta para firmar:', '', 'password'); if (!c) throw new Error('Operación cancelada');
     await desbloquearLlaveLocal(A.credentialId, c);
   }
   return firmarLocal(ethers.AbiCoder, A.credentialId, hash, C.RP_ID, location.origin);
@@ -244,7 +271,7 @@ const enviarJag = async () => {
   if (monto <= 0n) { aviso('La cantidad debe ser mayor que cero.', 'error'); return; }
   const saldo = await rd(C.JAG, 'jag', 'balanceOf', [ACC.address]);
   if (monto > saldo) { aviso(`Solo tienes ${fmt(saldo)} JAG.`, 'error'); return; }
-  if (!confirm(`Vas a enviar ${fmt(monto)} JAG a ${para}.\n\nEs una transferencia directa: no tiene garantía ni retracto y no se puede deshacer. Si es una compra, usa el Mercado.\n\n¿Confirmas?`)) return;
+  if (!await dialogoSi(`Vas a enviar ${fmt(monto)} JAG a ${para}.\n\nEs una transferencia directa: no tiene garantía ni retracto y no se puede deshacer. Si es una compra, usa el Mercado.\n\n¿Confirmas?`)) return;
   await accion('Enviando tus JAG', async () => { await enviar([{ to: C.JAG, data: iface.jag.encodeFunctionData('transfer', [para, monto]) }]); $('e-monto').value = ''; })();
 };
 
@@ -355,7 +382,7 @@ async function comprar(id) {
   const maxPrecio = (q * 102n) / 100n; // tope del comprador: hasta 2 % más si el precio se mueve antes de confirmar
   const tope = maxPrecio + (maxPrecio * BigInt(C.FEE_ARB_BPS)) / 10000n + (maxPrecio * 6n) / 100n; // + arbitraje + cadena de referidos (máx. ~5 %)
   const manifestacion = C.RETRACTO_CID ? `ipfs://${C.RETRACTO_CID}` : null;
-  if (!confirm(`Hoy cuesta ${fmt(q)} JAG (el precio está fijado en pesos). Pagarás como máximo ${fmt(tope)} JAG con arbitraje y referidos.` + (manifestacion ? '' : '\nAviso: el texto de retracto aún no está publicado.') + '\n¿Confirmas?')) return;
+  if (!await dialogoSi(`Hoy cuesta ${fmt(q)} JAG (el precio está fijado en pesos). Pagarás como máximo ${fmt(tope)} JAG con arbitraje y referidos.` + (manifestacion ? '' : '\nAviso: el texto de retracto aún no está publicado.') + '\n¿Confirmas?')) return;
   await accion('Comprando', async () => enviar([
     { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.MARKET, tope]) },
     { to: C.MARKET, data: iface.mk.encodeFunctionData('purchase', [id, C.FEE_ARB_BPS, C.ENTREGA_SEG, maxPrecio]) }]))();
@@ -380,8 +407,8 @@ async function iniciarRecuperacion() {
     let p, local = false;
     try { p = await crearPasskey('Clubber', C.RP_ID); }
     catch (e) {
-      if (!llaveLocalSoportada() || !window.confirm('No se pudo usar la huella o el PIN de este teléfono. ¿Quieres proteger tu cuenta recuperada con una clave escrita (mínimo 8 caracteres)?')) throw e;
-      const c = window.prompt('Escribe la clave nueva (mínimo 8 caracteres):'); if (!c) return; p = await crearLlaveLocal(c); local = true;
+      if (!llaveLocalSoportada() || !await dialogoSi('No se pudo usar la huella o el PIN de este teléfono. ¿Quieres proteger tu cuenta recuperada con una clave escrita (mínimo 8 caracteres)?')) throw e;
+      const c = await pedir('Escribe la clave nueva (mínimo 8 caracteres):', '', 'password'); if (!c) return; p = await crearLlaveLocal(c); local = true;
     }
     store.set('mocoa.recuperacion', { old, credentialId: p.credentialId, qx: p.qx.toString(), qy: p.qy.toString(), local });
     await pintar();
@@ -459,14 +486,14 @@ const publicarBusqueda = async () => {
   const saldo = await rd(C.JAG, 'jag', 'balanceOf', [ACC.address]);
   if (saldo < dep) { aviso(`Para publicar esta búsqueda necesitas ${fmt(dep)} JAG disponibles y tienes ${fmt(saldo)}.`, 'error'); return; }
   const dias = Number($('b-dias').value);
-  if (!confirm(`Vas a dejar en garantía hasta ${fmt(dep)} JAG (el pago de ${cop(pesos)} COP, el arbitraje, los referidos y un margen por si el JAG baja).\n\nCuando alguien acepte, se cobra solo lo necesario y el resto vuelve a ti. Si nadie acepta, o cancelas, recuperas todo. Vigencia: ${dias} día(s).\n\n¿Confirmas?`)) return;
+  if (!await dialogoSi(`Vas a dejar en garantía hasta ${fmt(dep)} JAG (el pago de ${cop(pesos)} COP, el arbitraje, los referidos y un margen por si el JAG baja).\n\nCuando alguien acepte, se cobra solo lo necesario y el resto vuelve a ti. Si nadie acepta, o cancelas, recuperas todo. Vigencia: ${dias} día(s).\n\n¿Confirmas?`)) return;
   const n = [centavos, 1, t[0], t[1], Number($('b-garantia').value || 0), C.FEE_ARB_BPS, C.ENTREGA_SEG, dias * 86400, uriDe(meta)];
   await accion('Publicando tu búsqueda', async () => { await enviar([
     { to: C.JAG, data: iface.jag.encodeFunctionData('approve', [C.MARKET, (dep * 105n) / 100n]) },
     { to: C.MARKET, data: iface.mk.encodeFunctionData('createRequest', [n]) }]); $('b-titulo').value = ''; $('b-desc').value = ''; $('b-cop').value = ''; })();
 };
-const aceptarBusqueda = (id, titulo, pesos) => {
-  if (!confirm(`Aceptas entregar «${titulo}» por ${cop(pesos)} COP a quien lo busca.\n\nEl pago ya está en garantía: se libera cuando el comprador confirme la recepción, con las mismas reglas de retracto y garantía de cualquier venta.\n\n¿Confirmas?`)) return;
+const aceptarBusqueda = async (id, titulo, pesos) => {
+  if (!await dialogoSi(`Aceptas entregar «${titulo}» por ${cop(pesos)} COP a quien lo busca.\n\nEl pago ya está en garantía: se libera cuando el comprador confirme la recepción, con las mismas reglas de retracto y garantía de cualquier venta.\n\n¿Confirmas?`)) return;
   return accion('Aceptando la búsqueda', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('acceptRequest', [id]) }]))();
 };
 const cancelarBusqueda = (id) => accion('Cancelando tu búsqueda', () => enviar([{ to: C.MARKET, data: iface.mk.encodeFunctionData('cancelRequest', [id]) }]))();
@@ -515,8 +542,8 @@ async function mercado() {
           d.append(Object.assign(document.createElement('p'), { textContent: 'Retracto registrado. Tu reembolso llega cuando se confirme la compra.' }));
           if (st === 7) boton(d, 'Recibir mi reembolso', () => accion('Reembolsando', () => enviar([{ to: C.RETRACT, data: iface.rt.encodeFunctionData('settlePreRetract', [b.escrowTxId]) }]))());
         } else if (st === 0) {
-          boton(d, 'Retractarme (servicio aún no prestado)', () => {
-            if (!confirm('Te retractas de este servicio antes de que el vendedor lo marque como prestado. La comisión del protocolo corresponde a un servicio de intermediación y no se devuelve. ¿Confirmas?')) return;
+          boton(d, 'Retractarme (servicio aún no prestado)', async () => {
+            if (!await dialogoSi('Te retractas de este servicio antes de que el vendedor lo marque como prestado. La comisión del protocolo corresponde a un servicio de intermediación y no se devuelve. ¿Confirmas?')) return;
             const texto = C.RETRACTO_CID ? `ipfs://${C.RETRACTO_CID}` : C.RETRACTO_TEXTO;
             accion('Registrando tu retracto', () => enviar([{ to: C.RETRACT, data: iface.rt.encodeFunctionData('retractService', [b.escrowTxId, ethers.keccak256(ethers.toUtf8Bytes(texto))]) }]))();
           });
@@ -564,16 +591,16 @@ async function mercado() {
     const d = tarjeta(m.titulo || `Publicación ${id}`, (m.descripcion || '') + (m.digital ? ' · 💻 Servicio digital' : '') + (m.ubicacion ? ' · 📍 ' + m.ubicacion : '') + ' · ' + precio + (l.stock > 1n ? ` · Quedan ${l.stock}` : '') + (pausado ? ' · PAUSADO' : ''));
     if (ACC) {
       if (mio) {
-        boton(d, 'Editar', () => {
-          const p = prompt('Precio en pesos (COP):', String(Number(l.priceCOPCents) / 100)); if (p === null) return;
-          const q = prompt('Cantidad disponible:', String(l.stock)); if (q === null) return;
-          const desc = prompt('Descripción:', m.descripcion || ''); if (desc === null) return;
+        boton(d, 'Editar', async () => {
+          const p = await pedir('Precio en pesos (COP):', String(Number(l.priceCOPCents) / 100)); if (p === null) return;
+          const q = await pedir('Cantidad disponible:', String(l.stock)); if (q === null) return;
+          const desc = await pedir('Descripción:', m.descripcion || ''); if (desc === null) return;
           const pesos = Math.round(Number(p)), cant = Math.round(Number(q));
           if (!(pesos > 0) || !(cant >= 0 && cant <= 10000)) { aviso('Precio o cantidad no válidos.', 'error'); return; }
           guardar(id, l, { precio: BigInt(pesos) * 100n, stock: BigInt(cant), uri: uriDe({ ...m, descripcion: desc.trim() }), activo: cant > 0 && l.active }, 'Guardando los cambios');
         });
         boton(d, pausado ? 'Reanudar' : 'Pausar', () => guardar(id, l, { activo: pausado }, pausado ? 'Reanudando tu anuncio' : 'Pausando tu anuncio'));
-        boton(d, 'Eliminar mi anuncio', () => { if (confirm('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) guardar(id, l, { stock: 0n, activo: false }, 'Eliminando tu anuncio'); });
+        boton(d, 'Eliminar mi anuncio', async () => { if (await dialogoSi('¿Eliminar este anuncio? Dejará de verse en el Mercado.' + (l.stock > 1n ? ` Se cierran las ${l.stock} unidades que quedan; las ya compradas siguen su curso.` : ''))) guardar(id, l, { stock: 0n, activo: false }, 'Eliminando tu anuncio'); });
       } else boton(d, 'Comprar', () => comprar(id));
     }
     if (!mio) botonWA(d, m, `Hola, vi tu anuncio "${m.titulo || 'en Club Jaguar'}" en Club Jaguar y quiero preguntarte algo.`, '💬 Escribir al vendedor');

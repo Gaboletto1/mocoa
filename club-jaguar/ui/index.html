@@ -11,6 +11,7 @@ input,select,textarea{width:100%;padding:10px;border-radius:8px;border:0;margin:
 small{opacity:.75;word-break:break-all}
 </style></head><body>
 <h1>Club Jaguar</h1>
+<div id="inapp" class="aviso error" hidden></div>
 <div id="aviso" class="aviso" hidden></div>
 <section id="sin-cuenta"><div id="navidad-anuncio" class="aviso ok" hidden></div><div class="card"><p>Crea tu cuenta con la huella o el PIN de este dispositivo. No necesitas contraseñas ni frases secretas.</p><button id="b-crear">Crear mi cuenta</button></div><div class="card" id="llave-local" hidden><p><b>¿Tu teléfono no puede crear la llave de acceso?</b> Crea tu cuenta con una clave escrita. Se guarda cifrada solo en este navegador.</p><p class="nota">Escríbela en un lugar seguro: si borras los datos del navegador o cambias de teléfono, recuperas la cuenta con tus guardianes ("Recuperar mi cuenta"). Configúralos apenas entres.</p><input id="ll-clave" type="password" autocomplete="new-password" placeholder="Clave (mínimo 8 caracteres)"><input id="ll-clave2" type="password" autocomplete="new-password" placeholder="Repite la clave"><button id="b-crear-local">Crear mi cuenta con clave</button></div>
   <div class="card"><b>¿Ya tenías cuenta y cambiaste de teléfono?</b><p>Escribe la dirección de tu cuenta anterior y tus guardianes te ayudarán a recuperarla.</p>
@@ -56,5 +57,5 @@ small{opacity:.75;word-break:break-all}
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=36"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=37"></script>
 </body></html>
