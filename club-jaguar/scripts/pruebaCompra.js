@@ -80,6 +80,8 @@ const ESC = ['function getCore(uint256) view returns (address,address,address,ui
   const pid = ev.args.purchaseId, txId = ev.args.escrowTxId;
   const c = await esc.getCore(txId);
   console.log(`\nEscrow tx ${txId}: monto ${f(c[3])} · al vendedor ${f(c[4])} · protocolo ${f(c[5])} · social ${f(c[6])} · arbitraje ${f(c[7])} · estado ${c[8]}`);
+  const escW = new E.Contract(C.ESCROW, ['function markDelivered(uint256)'], seller);
+  await tx(escW.markDelivered(txId, { gasLimit: 300000n }), 'entrega marcada por el vendedor');
   const gc = await m.connect(buyer).confirmReceipt.estimateGas(pid, { gasLimit: 6_000_000n });
   console.log('  gas estimado de la confirmación:', gc.toString());
   await tx(m.connect(buyer).confirmReceipt(pid, { gasLimit: (gc * 12n) / 10n }), 'confirmación de recibido');
