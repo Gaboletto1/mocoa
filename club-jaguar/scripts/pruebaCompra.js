@@ -69,13 +69,18 @@ const ESC = ['function getCore(uint256) view returns (address,address,address,ui
   let lid = ai >= 0 ? BigInt(process.argv[ai + 1]) : await m.listingCount();
   if (ai < 0) await tx(m.connect(seller).createListing(PRECIO_CENTS, 1, 5, 3, 0, false, 1, 'ipfs://prueba-compra-split', { gasLimit: 400000n }), 'anuncio de prueba (servicio)');
   await tx(jag.connect(buyer).approve(C.MARKET, (total * 101n) / 100n), 'approve (con 1 % de margen)');
-  const r = await tx(m.connect(buyer).purchase(lid, FEE_ARB_BPS, ENTREGA, (precio * 105n) / 100n, { gasLimit: 1_200_000n }), 'compra');
+  const args = [lid, FEE_ARB_BPS, ENTREGA, (precio * 105n) / 100n];
+  let gas;
+  try { gas = await m.connect(buyer).purchase.estimateGas(...args, { gasLimit: 6_000_000n }); }
+  catch (e) { console.log('\n✗ La compra revierte en simulación. Razón:', e.reason || '(sin texto)', '· dato:', e.data || e.info?.error?.data || '(vacío)', '·', e.shortMessage || e.message); console.log('  No se envió la compra.'); process.exit(1); }
+  console.log('  gas estimado de la compra:', gas.toString());
+  const r = await tx(m.connect(buyer).purchase(...args, { gasLimit: (gas * 13n) / 10n }), 'compra');
   const ev = r.logs.map((l) => { try { return mk.parseLog(l); } catch { return null; } }).find((x) => x && x.name === 'PurchaseCreated');
   if (!ev) fallo('No encontré el evento PurchaseCreated.');
   const pid = ev.args.purchaseId, txId = ev.args.escrowTxId;
   const c = await esc.getCore(txId);
   console.log(`\nEscrow tx ${txId}: monto ${f(c[3])} · al vendedor ${f(c[4])} · protocolo ${f(c[5])} · social ${f(c[6])} · arbitraje ${f(c[7])} · estado ${c[8]}`);
-  await tx(m.connect(buyer).confirmReceipt(pid, { gasLimit: 900000n }), 'confirmación de recibido');
+  await tx(m.connect(buyer).confirmReceipt(pid, { gasLimit: 1_500_000n }), 'confirmación de recibido');
   const c2 = await esc.getCore(txId), des = await snap();
   console.log(`Estado final del Escrow: ${c2[8]} · unallocated() = ${f(await esc.unallocated())} (debe ser 0)`);
   console.log(`\nVariación de saldos en JAG:\n  Treasury   ${f(des.t - antes.t)}  (esperado ${f(c[5])})\n  SocialFund ${f(des.s - antes.s)}  (esperado ${f(c[6])})\n  Vendedor   ${f(des.v - antes.v)}  (esperado ${f(c[4])})\n  Compradora ${f(des.b - antes.b)}`);
