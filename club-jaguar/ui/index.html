@@ -26,6 +26,7 @@ small{opacity:.75;word-break:break-all}
   <h2>Enviar JAG</h2><div class="card"><small>Transferencia directa a otra cuenta. No tiene garantía ni retracto y no se puede deshacer: si es una compra, usa el Mercado.</small>
     <input id="e-para" placeholder="Dirección de destino (0x…)"><input id="e-monto" inputmode="decimal" placeholder="Cantidad de JAG"><button id="b-enviar">Enviar JAG</button></div>
   <h2>Mercado</h2><div id="lista"></div>
+  <section id="se-busca" hidden><h2>Se busca</h2><small>Personas que buscan algo y ya dejaron el pago en garantía. Si lo tienes, acepta y entrega.</small><div id="lista-busco"></div></section>
   <section id="vender" hidden><h2>Publicar</h2><div class="card"><p id="premio"></p>
     <select id="p-plantilla"></select><button id="b-plantilla-borrar" hidden>Borrar plantilla</button>
     <input id="p-titulo" placeholder="¿Qué ofreces?"><textarea id="p-desc" rows="2" placeholder="Descripción"></textarea>
@@ -36,9 +37,17 @@ small{opacity:.75;word-break:break-all}
     <input id="p-ubicacion" placeholder="Ubicación (ciudad y barrio) donde está o se entrega">
     <textarea id="p-defectos" rows="2" placeholder="Defectos conocidos (si hay)"></textarea>
     <input id="p-garantia" type="number" min="0" placeholder="Días de garantía extra (opcional)"><button id="b-publicar">Publicar</button><button id="b-plantilla">Guardar como plantilla</button></div></section>
+  <section id="buscar" hidden><h2>Busco algo</h2><div class="card"><small>Publica lo que necesitas y cuánto pagas (una unidad). Dejas el pago en garantía más un margen: cuando alguien acepte se cobra solo lo necesario y el resto vuelve a ti; si cancelas o vence, recuperas todo. La compra tiene el mismo retracto y garantía que cualquier otra, y si termina completada puedes reclamar un premio en JAG.</small>
+    <input id="b-titulo" placeholder="¿Qué buscas?"><textarea id="b-desc" rows="2" placeholder="Detalles de lo que necesitas"></textarea>
+    <input id="b-cop" type="number" inputmode="numeric" min="0" step="100" placeholder="Cuánto pagas en pesos (COP)">
+    <select id="b-tipo"></select>
+    <input id="b-ubicacion" placeholder="Ubicación (ciudad y barrio) donde lo necesitas">
+    <input id="b-garantia" type="number" min="0" placeholder="Días de garantía extra que pides (opcional)">
+    <select id="b-dias"><option value="1">Vigente 1 día</option><option value="3">Vigente 3 días</option><option value="7" selected>Vigente 7 días</option><option value="15">Vigente 15 días</option><option value="30">Vigente 30 días</option></select>
+    <button id="b-publicar-busco">Publicar mi búsqueda</button></div></section>
   <h2>Mis guardianes</h2><div class="card"><small>Personas de confianza (con cuenta en Club Jaguar) que pueden ayudarte a recuperar tu cuenta si pierdes el teléfono. Mínimo 3, aprueban 2.</small>
     <textarea id="g-lista" rows="3" placeholder="Una dirección por línea"></textarea><input id="g-umbral" type="number" min="2" value="2"><button id="b-guardianes">Guardar guardianes</button></div>
   <h2>Tu derecho de retracto</h2><div class="card"><small id="retracto"></small></div>
 </section>
-<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=24"></script>
+<script src="./ethers.umd.min.js"></script><script type="module" src="./app.js?v=25"></script>
 </body></html>
