@@ -39,3 +39,54 @@ export async function firmar(AbiCoder, credentialId, userOpHashHex, rpId) {
   return encodeAssertion(AbiCoder, { authData: new Uint8Array(a.response.authenticatorData), cdj: new TextDecoder().decode(a.response.clientDataJSON), r, s });
 }
 export const _util = { b64u, unb64u, hex };
+
+// ── Llave local: respaldo para teléfonos sin gestor de llaves de acceso ──────────────────────────────────────────────────
+// Genera una llave P-256 en el navegador, la guarda CIFRADA con una clave que escribe la persona (PBKDF2 + AES-GCM) y firma con el mismo
+// formato de aserción WebAuthn que ya verifica WebAuthnLib (banderas UP|UV, tipo, reto y firma P-256): no cambia ningún contrato.
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+const abrirDB = () => new Promise((ok, no) => { const q = indexedDB.open('mocoa-llaves', 1); q.onupgradeneeded = () => q.result.createObjectStore('k'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+const dbSet = async (k, v) => { const db = await abrirDB(); return new Promise((ok, no) => { const t = db.transaction('k', 'readwrite'); t.objectStore('k').put(v, k); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); };
+const dbGet = async (k) => { const db = await abrirDB(); return new Promise((ok, no) => { const q = db.transaction('k').objectStore('k').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); };
+const claveDe = async (clave, salt) => crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 300000, hash: 'SHA-256' },
+  await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+const abiertas = new Map(); // credentialId -> CryptoKey (no exportable), solo en memoria durante la sesión
+
+export function llaveLocalSoportada() { return !!(globalThis.crypto && crypto.subtle && globalThis.indexedDB); }
+export const llaveLocalAbierta = (id) => abiertas.has(id);
+
+export async function crearLlaveLocal(clave) {
+  if (!clave || clave.length < 8) throw new Error('La clave debe tener al menos 8 caracteres');
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)); // 04 || X || Y
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', kp.privateKey);
+  const salt = rand(16), iv = rand(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await claveDe(clave, salt), pkcs8);
+  const credentialId = b64u(rand(16));
+  await dbSet(credentialId, { salt, iv, ct });
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* el navegador decide */ }
+  abiertas.set(credentialId, await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']));
+  return { credentialId, qx: big(raw.slice(1, 33)), qy: big(raw.slice(33, 65)) };
+}
+
+export async function desbloquearLlaveLocal(credentialId, clave) {
+  const g = await dbGet(credentialId); if (!g) throw new Error('Esta llave no está en este navegador. Si cambiaste de teléfono o borraste los datos, usa "Recuperar mi cuenta".');
+  let pkcs8; try { pkcs8 = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: g.iv }, await claveDe(clave, g.salt), g.ct); } catch { throw new Error('Clave incorrecta'); }
+  abiertas.set(credentialId, await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']));
+}
+
+// Aserción con la misma forma que produce un autenticador real. WebCrypto firma P1363 (r||s), sin DER.
+export async function asercionLocal(llave, challengeBytes, rpId, origin) {
+  const rpHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rpId)));
+  const authData = new Uint8Array(37); authData.set(rpHash, 0); authData[32] = 0x05; // UP | UV
+  const cdj = JSON.stringify({ type: 'webauthn.get', challenge: b64u(challengeBytes), origin, crossOrigin: false });
+  const cdjHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(cdj)));
+  const msg = new Uint8Array(authData.length + 32); msg.set(authData, 0); msg.set(cdjHash, authData.length);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, llave, msg));
+  return { authData, cdj, r: big(sig.slice(0, 32)), s: big(sig.slice(32, 64)) };
+}
+
+export async function firmarLocal(AbiCoder, credentialId, userOpHashHex, rpId, origin) {
+  const llave = abiertas.get(credentialId); if (!llave) throw new Error('LLAVE_BLOQUEADA');
+  const a = await asercionLocal(llave, Uint8Array.from(userOpHashHex.slice(2).match(/../g).map((h) => parseInt(h, 16))), rpId, origin);
+  return encodeAssertion(AbiCoder, a);
+}
