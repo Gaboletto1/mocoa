@@ -2,6 +2,7 @@
 // Mocoa — compra de prueba de punta a punta contra el marketplace v8 (verifica transacción, split de comisiones y referidos).
 //   node pruebaCompra.js              solo lee y muestra el plan; no envía nada
 //   node pruebaCompra.js --ejecutar   lo ejecuta (firman tus billeteras de .env)
+//   --anuncio N                        reutiliza el anuncio N en vez de crear otro
 // Vendedor: deployer (PRIVATE_KEY). Comprador: compradora de pruebas 0xB6E5…Df70 (TEST_PRIVATE_KEY). Es un SERVICIO de $10.000 COP.
 // Mueve fondos solo entre tus propias billeteras: POL (gas) y JAG del deployer a la compradora; la compra paga comisiones reales.
 // Si el gas supera --max-gwei (350) no envía nada.
@@ -49,7 +50,7 @@ const ESC = ['function getCore(uint256) view returns (address,address,address,ui
   const [ks, kb] = [Number(await kyc.getLevel(seller.address)), Number(await kyc.getLevel(buyer.address))];
   console.log(`Gas ${E.formatUnits(crudo, 'gwei')} gwei · KYC vendedor (deployer) ${ks}, compradora ${kb}`);
   if (ks < 1 || kb < 1) fallo('Falta KYC nivel 1 en ' + (ks < 1 ? 'el deployer' : 'la compradora') + '. No se envió nada.');
-  const rate = (await pr.getJAGPrice())[0], precio = (PRECIO_CENTS * 10n ** 18n) / rate;
+  const rate = (await pr.getJAGPrice())[0], precio = (PRECIO_CENTS * 10n ** 18n + rate - 1n) / rate; // el contrato redondea hacia arriba
   const fee = (precio * FEE_ARB_BPS) / 10000n, refc = await ref.chainCostFor(buyer.address, precio), total = precio + fee + refc;
   console.log(`Servicio $10.000 COP = ${f(precio)} JAG · arbitraje 3 % ${f(fee)} · referidos (cadena de la compradora) ${f(refc)} → la compradora paga ${f(total)} JAG`);
   const polC = await p.getBalance(buyer.address), jagC = await jag.balanceOf(buyer.address), jagV = await jag.balanceOf(seller.address);
@@ -64,9 +65,10 @@ const ESC = ['function getCore(uint256) view returns (address,address,address,ui
   if (envPOL) await tx(seller.sendTransaction({ to: buyer.address, value: envPOL, type: 0, gasPrice: gp, gasLimit: 21000 }), 'POL al comprador');
   if (envJAG) await tx(jag.connect(seller).transfer(buyer.address, envJAG), 'JAG al comprador');
   const antes = await snap();
-  const lid = await m.listingCount();
-  await tx(m.connect(seller).createListing(PRECIO_CENTS, 1, 5, 3, 0, false, 1, 'ipfs://prueba-compra-split', { gasLimit: 400000n }), 'anuncio de prueba (servicio)');
-  await tx(jag.connect(buyer).approve(C.MARKET, total), 'approve');
+  const ai = process.argv.indexOf('--anuncio');
+  let lid = ai >= 0 ? BigInt(process.argv[ai + 1]) : await m.listingCount();
+  if (ai < 0) await tx(m.connect(seller).createListing(PRECIO_CENTS, 1, 5, 3, 0, false, 1, 'ipfs://prueba-compra-split', { gasLimit: 400000n }), 'anuncio de prueba (servicio)');
+  await tx(jag.connect(buyer).approve(C.MARKET, (total * 101n) / 100n), 'approve (con 1 % de margen)');
   const r = await tx(m.connect(buyer).purchase(lid, FEE_ARB_BPS, ENTREGA, (precio * 105n) / 100n, { gasLimit: 1_200_000n }), 'compra');
   const ev = r.logs.map((l) => { try { return mk.parseLog(l); } catch { return null; } }).find((x) => x && x.name === 'PurchaseCreated');
   if (!ev) fallo('No encontré el evento PurchaseCreated.');
