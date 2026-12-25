@@ -55,7 +55,8 @@ console.log('pruebaCompra v4 (fondeo 2,7M de gas · approve único · entrega ma
   const fee = (precio * FEE_ARB_BPS) / 10000n, refc = await ref.chainCostFor(buyer.address, precio), total = precio + fee + refc;
   console.log(`Servicio $10.000 COP = ${f(precio)} JAG · arbitraje 3 % ${f(fee)} · referidos (cadena de la compradora) ${f(refc)} → la compradora paga ${f(total)} JAG`);
   const polC = await p.getBalance(buyer.address), jagC = await jag.balanceOf(buyer.address), jagV = await jag.balanceOf(seller.address);
-  const polNec = (2_700_000n * gp) // compra (≈1,35M de gas con margen) + confirmación + approve: el nodo exige el gas máximo disponible antes de enviar, jagNec = total + E.parseEther('1');
+  // compra (≈1,35M de gas con margen) + confirmación + approve: el nodo exige el gas máximo disponible antes de enviar
+  const polNec = 2_700_000n * gp, jagNec = total + E.parseEther('1');
   const envPOL = polC < polNec ? polNec - polC : 0n, envJAG = jagC < jagNec ? jagNec - jagC : 0n;
   console.log(`Compradora: ${f(polC)} POL, ${f(jagC)} JAG → ${envPOL ? 'recibe ' + f(envPOL) + ' POL del deployer' : 'tiene POL suficiente'}; ${envJAG ? 'recibe ' + f(envJAG) + ' JAG del deployer' : 'tiene JAG suficiente'}`);
   if (envJAG > jagV) fallo('El deployer no tiene JAG suficiente para fondear la compra.');
