@@ -26,7 +26,17 @@ const q = async (label, addr, sig, args = []) => { try { const r = await new eth
   await q('Marketplace.quote(último anuncio)', MARKET, 'function quote(uint256) view returns (uint256)', [lid]);
   await q('JAG.allowance(compradora → marketplace)', JAG, 'function allowance(address,address) view returns (uint256)', [buyer.address, MARKET]);
   await q('JAG.balanceOf(compradora)', JAG, 'function balanceOf(address) view returns (uint256)', [buyer.address]);
+  const E = ESCROW;
+  await q('Escrow.unallocated() (debe ser 0)', E, 'function unallocated() view returns (uint256)');
+  await q('Escrow.committed()', E, 'function committed() view returns (uint256)');
+  await q('JAG.balanceOf(Escrow)', JAG, 'function balanceOf(address) view returns (uint256)', [E]);
+  await q('Escrow.feeTotalBps()', E, 'function feeTotalBps() view returns (uint256)');
+  await q('Escrow.FEE_ARB_MIN_BPS()', E, 'function FEE_ARB_MIN_BPS() view returns (uint256)');
+  await q('Escrow.FEE_ARB_MAX_BPS()', E, 'function FEE_ARB_MAX_BPS() view returns (uint256)');
+  await q('Escrow.MIN_DELIVERY_TIME()', E, 'function MIN_DELIVERY_TIME() view returns (uint256)');
+  await q('Escrow.MAX_DELIVERY_TIME()', E, 'function MAX_DELIVERY_TIME() view returns (uint256)');
+  await q('Escrow.referral()', E, 'function referral() view returns (address)');
   const mk = new ethers.Contract(MARKET, ['function purchase(uint256,uint256,uint256,uint256) returns (uint256)'], buyer);
-  try { await mk.purchase.staticCall(lid, 300n, 604800n, ethers.parseEther('75'), { gasLimit: 1_200_000n }); console.log('purchase (simulada): OK, no revierte'); }
-  catch (e) { console.log('purchase (simulada): REVIERTE · razón:', e.reason || '(sin texto)', '· dato:', e.data || e.info?.error?.data || '(vacío)', '·', e.shortMessage || e.message); }
+  try { await mk.purchase.staticCall(lid, 300n, 604800n, ethers.parseEther('75'), { gasLimit: 8_000_000n }); console.log('purchase (simulada con 8M de gas): OK, no revierte → era el límite de gas'); }
+  catch (e) { console.log('purchase (simulada con 8M de gas): REVIERTE · razón:', e.reason || '(sin texto)', '· dato:', e.data || e.info?.error?.data || '(vacío)', '·', e.shortMessage || e.message); }
 })().catch((e) => console.error('✗', e.shortMessage || e.message));
