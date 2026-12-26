@@ -92,7 +92,21 @@ function errorPasskey(e) {
   if (n === 'InvalidStateError') return 'Ya existe una cuenta en este dispositivo. Recarga la página.';
   return 'No se pudo crear la cuenta: ' + ((e && e.message) || e);
 }
+// El Club es solo por invitación: para crear una cuenta nueva hace falta el enlace de un Clubber verificado (?ref=). Entrar a una cuenta que ya existe no lo pide.
+const refInvitacion = () => { const r = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref'); return ethers.isAddress(r || '') ? r : null; };
+async function invitacionValida() {
+  // Se prueba primero el enlace guardado (el primero que abrió) y, si ese no es de un Clubber verificado, el de esta visita: así un enlace malo no la deja bloqueada.
+  const url = new URLSearchParams(location.search).get('ref'), guardado = store.get('mocoa.ref');
+  const cand = [guardado, url].filter((x, k, a) => ethers.isAddress(x || '') && a.indexOf(x) === k);
+  if (!cand.length) { aviso('El Club es solo por invitación. Pide el enlace a quien te invitó y ábrelo en este navegador.', 'error'); return false; }
+  for (const r of cand) {
+    let nivel; try { nivel = Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [r])); } catch { aviso('No pude comprobar tu invitación ahora. Reintenta en un momento.', 'error'); return false; }
+    if (nivel >= 1) { store.set('mocoa.ref', r); return true; }
+  }
+  aviso('Ese enlace no es de un Clubber verificado. Pide uno válido a quien te invitó.', 'error'); return false;
+}
 async function crearCuenta() {
+  if (!(await invitacionValida())) return;
   if (!C.FACTORY || !C.RP_ID) return aviso('Esta versión aún no está habilitada: falta publicar la Factory v3 y el dominio.', 'error');
   try {
     const r = await crearPasskey('Clubber', C.RP_ID);
@@ -106,6 +120,7 @@ async function entrarClave() {
     const r = await entrarConClave($('ll-clave').value, $('ll-cedula').value);
     const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString(), local: true }; p.address = await direccion(p);
     let existe = false; try { existe = (await rpc('eth_getCode', [p.address, 'latest'])) !== '0x' || Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [p.address])) > 0; } catch { /* sin lectura */ }
+    if (!existe && !(await invitacionValida())) return;
     if (!(await dialogoSi(`Tu cuenta es:\n${p.address}\n\n` + (existe ? 'Ya existe en la red.' : 'Es nueva. Si ya tenías una cuenta con otra dirección, cancela y revisa tu cédula y tu clave: con otros datos sale otra cuenta.') + '\n\n¿Continuar?'))) return;
     store.set('mocoa.cuenta', p); ACC = p; $('ll-clave').value = ''; aviso('Listo, estás en tu cuenta.', 'ok'); await pintar();
   } catch (e) { aviso(e.message || String(e), 'error'); }
@@ -205,6 +220,19 @@ const pedirVerificacion = () => {
 };
 // Referidor: gana el PRIMER enlace que la persona abre (se guarda en este dispositivo); ?ref= solo cuenta si aún no hay uno guardado
 { const nuevo = new URLSearchParams(location.search).get('ref'); if (ethers.isAddress(nuevo || '') && !store.get('mocoa.ref')) store.set('mocoa.ref', nuevo); }
+// El referidor se registra al crear o entrar a la cuenta (no al reclamar): el servicio de avisos guarda "cuenta → referidor", el primero que llega manda.
+function mostrarInvitacion() {
+  const sin = !refInvitacion(), b = $('b-crear'); if (b) b.hidden = sin; // sin enlace de invitación no se ofrece crear cuenta nueva
+  const m = $('sin-invitacion'); if (m) m.hidden = !sin;
+}
+async function registrarReferidor() {
+  if (!ACC || !C.AVISOS_URL) return;
+  const marca = 'mocoa.refok.' + ACC.address; if (store.get(marca)) return;
+  const ref = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref');
+  const r = ethers.isAddress(ref || '') && ref.toLowerCase() !== ACC.address.toLowerCase() ? ref : C.REF_DEFECTO;
+  if (!r || r.toLowerCase() === ACC.address.toLowerCase()) return;
+  try { const x = await fetch(C.AVISOS_URL + '/ref', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cuenta: ACC.address, ref: r }) }); if (x.ok) store.set(marca, 1); } catch { /* se reintenta en la próxima carga */ }
+}
 const reclamar = accion('Reclamando tu bienvenida', async () => {
   const ref = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref');
   const propio = ACC && ref && ref.toLowerCase() === ACC.address.toLowerCase(); // nadie se refiere a sí mismo
@@ -288,7 +316,7 @@ async function contarReferidos() {
   if (!C.AVISOS_URL) { errorRed = 'servicio de lectura aún no activado'; return null; }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(C.AVISOS_URL + '/referidos?address=' + ACC.address, { cache: 'no-store' }); if (!r.ok) { errorRed = 'servicio ' + r.status; return null; }
-    const j = await r.json(); if (typeof j.n === 'number') { store.set('mocoa.red.' + ACC.address, { n: j.n }); return j.n; }
+    const j = await r.json(); if (typeof j.n === 'number') { store.set('mocoa.red.' + ACC.address, { n: j.n, p: j.pendientes || 0 }); return j; }
     await new Promise((ok) => setTimeout(ok, 2500)); // primera vez: el servicio está calculando
   }
   errorRed = 'el servicio sigue calculando'; return null;
@@ -312,9 +340,9 @@ async function pintarRed() {
   const acc = await rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null);
   const f = (v) => fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
   $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
-  const prev = store.get('mocoa.red.' + ACC.address); if (prev && prev.n !== undefined) $('red-ref').textContent = `Referidos directos: ${prev.n}`;
+  const prev = store.get('mocoa.red.' + ACC.address); if (prev && prev.n !== undefined) $('red-ref').textContent = `Referidos directos: ${prev.n}` + (prev.p ? ` · ${prev.p} esperando verificación` : '');
   const n = await contarReferidos().catch(() => null);
-  $('red-ref').textContent = n === null ? ((prev && prev.n !== undefined) ? `Referidos directos: ${prev.n} (no pude actualizar ahora)` : 'No pude contar tus referidos ahora (' + (errorRed || 'sin detalle') + '). Reintenta más tarde.') : `Referidos directos: ${n}`;
+  $('red-ref').textContent = n === null ? ((prev && prev.n !== undefined) ? `Referidos directos: ${prev.n} (no pude actualizar ahora)` : 'No pude contar tus referidos ahora (' + (errorRed || 'sin detalle') + '). Reintenta más tarde.') : `Referidos directos: ${n.n}` + (n.pendientes ? ` · ${n.pendientes} esperando verificación` : '');
 }
 
 // ── Novedades y avisos ──
@@ -613,7 +641,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
+  mostrarInvitacion(); registrarReferidor().catch(() => {}); pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
