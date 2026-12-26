@@ -34,6 +34,6 @@
   "NAVIDAD_COP": 200000,
   "TREASURY": "0xc1d2dec8439c032ecAfA8499b32332945442a6Cb",
   "SOCIAL_FUND": "0xD21A611cDCC22d0b88351Dc771dDCe24F4C00854",
-  "AVISOS_URL": "",
-  "VAPID_PUBLIC": ""
+  "AVISOS_URL": "https://club-jaguar-avisos.conatuslegal.workers.dev",
+  "VAPID_PUBLIC": "BLA7537h9Q5rcW1VDgU86lNcEBybnp8IWf4gHpI2dRhEZjFuJU3n3jGKP1_aAGHrumHTvww4kyeAzm2HN14nSD4"
 }
