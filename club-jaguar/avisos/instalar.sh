@@ -4,8 +4,8 @@ set -e
 SHA="${1:?falta el SHA del commit}"; B="https://raw.githubusercontent.com/Gaboletto1/mocoa/$SHA/club-jaguar/avisos"
 mkdir -p ~/mocoa-avisos && cd ~/mocoa-avisos
 for f in worker.js wrangler.toml package.json; do curl -fsSO "$B/$f"; done
-echo "avisos instalar v2"
-npm install --no-audit --no-fund >/dev/null
+echo "avisos instalar v3"
+npm install --ignore-scripts --no-audit --no-fund >/dev/null
 # Llaves VAPID: la privada nunca se imprime; va directo al secreto del Worker.
 node -e "
 const c=require('crypto');const {publicKey,privateKey}=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
