@@ -92,7 +92,16 @@ function errorPasskey(e) {
   if (n === 'InvalidStateError') return 'Ya existe una cuenta en este dispositivo. Recarga la página.';
   return 'No se pudo crear la cuenta: ' + ((e && e.message) || e);
 }
+// El Club es solo por invitación: para crear una cuenta nueva hace falta el enlace de un Clubber verificado (?ref=). Entrar a una cuenta que ya existe no lo pide.
+const refInvitacion = () => { const r = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref'); return ethers.isAddress(r || '') ? r : null; };
+async function invitacionValida() {
+  const r = refInvitacion(); if (!r) { aviso('El Club es solo por invitación. Pide el enlace a quien te invitó y ábrelo en este navegador.', 'error'); return false; }
+  let nivel = 0; try { nivel = Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [r])); } catch { aviso('No pude comprobar tu invitación ahora. Reintenta en un momento.', 'error'); return false; }
+  if (nivel < 1) { aviso('Ese enlace no es de un Clubber verificado. Pide uno válido a quien te invitó.', 'error'); return false; }
+  return true;
+}
 async function crearCuenta() {
+  if (!(await invitacionValida())) return;
   if (!C.FACTORY || !C.RP_ID) return aviso('Esta versión aún no está habilitada: falta publicar la Factory v3 y el dominio.', 'error');
   try {
     const r = await crearPasskey('Clubber', C.RP_ID);
@@ -106,6 +115,7 @@ async function entrarClave() {
     const r = await entrarConClave($('ll-clave').value, $('ll-cedula').value);
     const p = { credentialId: r.credentialId, qx: r.qx.toString(), qy: r.qy.toString(), local: true }; p.address = await direccion(p);
     let existe = false; try { existe = (await rpc('eth_getCode', [p.address, 'latest'])) !== '0x' || Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [p.address])) > 0; } catch { /* sin lectura */ }
+    if (!existe && !(await invitacionValida())) return;
     if (!(await dialogoSi(`Tu cuenta es:\n${p.address}\n\n` + (existe ? 'Ya existe en la red.' : 'Es nueva. Si ya tenías una cuenta con otra dirección, cancela y revisa tu cédula y tu clave: con otros datos sale otra cuenta.') + '\n\n¿Continuar?'))) return;
     store.set('mocoa.cuenta', p); ACC = p; $('ll-clave').value = ''; aviso('Listo, estás en tu cuenta.', 'ok'); await pintar();
   } catch (e) { aviso(e.message || String(e), 'error'); }
@@ -206,6 +216,10 @@ const pedirVerificacion = () => {
 // Referidor: gana el PRIMER enlace que la persona abre (se guarda en este dispositivo); ?ref= solo cuenta si aún no hay uno guardado
 { const nuevo = new URLSearchParams(location.search).get('ref'); if (ethers.isAddress(nuevo || '') && !store.get('mocoa.ref')) store.set('mocoa.ref', nuevo); }
 // El referidor se registra al crear o entrar a la cuenta (no al reclamar): el servicio de avisos guarda "cuenta → referidor", el primero que llega manda.
+function mostrarInvitacion() {
+  const sin = !refInvitacion(), b = $('b-crear'); if (b) b.hidden = sin; // sin enlace de invitación no se ofrece crear cuenta nueva
+  const m = $('sin-invitacion'); if (m) m.hidden = !sin;
+}
 async function registrarReferidor() {
   if (!ACC || !C.AVISOS_URL) return;
   const marca = 'mocoa.refok.' + ACC.address; if (store.get(marca)) return;
@@ -622,7 +636,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  registrarReferidor().catch(() => {}); pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
+  mostrarInvitacion(); registrarReferidor().catch(() => {}); pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;
