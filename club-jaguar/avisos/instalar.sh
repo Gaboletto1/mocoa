@@ -4,8 +4,11 @@ set -e
 SHA="${1:?falta el SHA del commit}"; B="https://raw.githubusercontent.com/Gaboletto1/mocoa/$SHA/club-jaguar/avisos"
 mkdir -p ~/mocoa-avisos && cd ~/mocoa-avisos
 for f in worker.js wrangler.toml package.json; do curl -fsSO "$B/$f"; done
-echo "avisos instalar v3"
+echo "avisos instalar v4"
 npm install --ignore-scripts --no-audit --no-fund >/dev/null
+# workerd (solo para pruebas locales) no existe para Android y wrangler lo carga al arrancar: se anula su binario; desplegar no lo usa.
+sed -i 's|^var { binPath } = generateBinPath();|var binPath = "/sin-workerd";|' node_modules/workerd/lib/main.js
+npx wrangler --version >/dev/null 2>&1 || { echo "wrangler no arranca:"; npx wrangler --version 2>&1 | head -8; exit 1; }
 # Llaves VAPID: la privada nunca se imprime; va directo al secreto del Worker.
 node -e "
 const c=require('crypto');const {publicKey,privateKey}=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
