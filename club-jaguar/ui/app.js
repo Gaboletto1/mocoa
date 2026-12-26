@@ -205,6 +205,15 @@ const pedirVerificacion = () => {
 };
 // Referidor: gana el PRIMER enlace que la persona abre (se guarda en este dispositivo); ?ref= solo cuenta si aún no hay uno guardado
 { const nuevo = new URLSearchParams(location.search).get('ref'); if (ethers.isAddress(nuevo || '') && !store.get('mocoa.ref')) store.set('mocoa.ref', nuevo); }
+// El referidor se registra al crear o entrar a la cuenta (no al reclamar): el servicio de avisos guarda "cuenta → referidor", el primero que llega manda.
+async function registrarReferidor() {
+  if (!ACC || !C.AVISOS_URL) return;
+  const marca = 'mocoa.refok.' + ACC.address; if (store.get(marca)) return;
+  const ref = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref');
+  const r = ethers.isAddress(ref || '') && ref.toLowerCase() !== ACC.address.toLowerCase() ? ref : C.REF_DEFECTO;
+  if (!r || r.toLowerCase() === ACC.address.toLowerCase()) return;
+  try { const x = await fetch(C.AVISOS_URL + '/ref', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cuenta: ACC.address, ref: r }) }); if (x.ok) store.set(marca, 1); } catch { /* se reintenta en la próxima carga */ }
+}
 const reclamar = accion('Reclamando tu bienvenida', async () => {
   const ref = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref');
   const propio = ACC && ref && ref.toLowerCase() === ACC.address.toLowerCase(); // nadie se refiere a sí mismo
@@ -613,7 +622,7 @@ async function mercado() {
 }
 async function pintar() {
   $('sin-cuenta').hidden = !!ACC; $('con-cuenta').hidden = !ACC;
-  pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
+  registrarReferidor().catch(() => {}); pintarPremio().catch(() => {}); pintarInvitacion().catch(() => {}); pintarRed().catch(() => {}); pintarFondos().catch(() => {}); pintarNovedades().catch(() => {}); pintarAvisos().catch(() => {}); pintarNavidad().catch(() => {});
   if (!ACC) { if (C.RECOVERY && C.NETWORK) await pintarRecuperacion(); return; }
   await pintarAlertas();
   $('dir').textContent = ACC.address;

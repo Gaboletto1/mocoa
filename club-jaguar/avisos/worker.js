@@ -72,6 +72,14 @@ async function transferencias(env, params) {
   const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
 }
 const FUENTES = ['0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3', '0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4', '0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884']; // Reserva, bienvenida V2, premios V2
+// Referidos = quienes abrieron cuenta con tu enlace (registrados en el servicio) ∪ quienes ya reclamaron con tu dirección como referidor (cadena).
+async function contar(env, est, dir) {
+  const reg = new Set(); let cursor;
+  do { const l = await env.SUBS.list({ prefix: 'r:' + dir + ':', cursor }); for (const k of l.keys) reg.add(k.name.split(':')[2]); cursor = l.list_complete ? undefined : l.cursor; } while (cursor);
+  const cad = Object.entries(est.refs).filter(([, r]) => r === dir).map(([a]) => a.toLowerCase());
+  const todos = new Set([...reg, ...cad]);
+  return { n: todos.size, reclamaron: cad.length, ts: est.ts };
+}
 async function refrescarRed(env) {
   const est = JSON.parse(await env.SUBS.get('red2') || 'null') || { d: {}, refs: {}, ts: 0 };
   const pend = new Set();
@@ -117,15 +125,22 @@ export default {
     if (u.pathname === '/referidos' && req.method === 'GET') {
       const a = u.searchParams.get('address') || ''; let dir; try { dir = getAddress(a).toLowerCase(); } catch { return json({ error: 'direccion' }, 400, { 'access-control-allow-origin': '*' }); }
       const est = JSON.parse(await env.SUBS.get('red2') || 'null'); const cab = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
-      if (!est) { ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); return json({ n: null, calculando: true }, 200, cab); }
+      if (!est) { ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); const c0 = await contar(env, { refs: {}, ts: 0 }, dir); return json({ ...c0, calculando: true }, 200, cab); }
       if (Date.now() - est.ts > 120000) ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); // se actualiza sola al consultar
-      return json({ n: Object.values(est.refs).filter((r) => r === dir).length, ts: est.ts }, 200, cab);
+      return json(await contar(env, est, dir), 200, cab);
     }
-    if (req.method !== 'POST' || !['/suscribir', '/baja'].includes(u.pathname)) return json({ error: 'no' }, 404, h);
+    if (req.method !== 'POST' || !['/suscribir', '/baja', '/ref'].includes(u.pathname)) return json({ error: 'no' }, 404, h);
     if (req.headers.get('origin') !== env.ORIGEN) return json({ error: 'origen' }, 403, h);
     const txt = await req.text(); if (txt.length > 4000) return json({ error: 'grande' }, 413, h);
     let b; try { b = JSON.parse(txt); } catch { return json({ error: 'json' }, 400, h); }
-    if (!b || typeof b.endpoint !== 'string' || !endpointValido(env, b.endpoint)) return json({ error: 'endpoint' }, 400, h);
+    if (!b) return json({ error: 'json' }, 400, h);
+    if (u.pathname !== '/ref' && (typeof b.endpoint !== 'string' || !endpointValido(env, b.endpoint))) return json({ error: 'endpoint' }, 400, h);
+    if (u.pathname === '/ref') {
+      let c, r; try { c = getAddress(b.cuenta).toLowerCase(); r = getAddress(b.ref).toLowerCase(); } catch { return json({ error: 'direccion' }, 400, h); }
+      if (c === r) return json({ error: 'propio' }, 400, h);
+      if (!(await env.SUBS.get('a:' + c))) { await env.SUBS.put('a:' + c, r); await env.SUBS.put('r:' + r + ':' + c, String(Date.now())); } // el primero que llega manda
+      return json({ ok: true }, 200, h);
+    }
     const k = 'sub:' + await hash(b.endpoint);
     if (u.pathname === '/baja') { await env.SUBS.delete(k); return json({ ok: true }, 200, h); }
     await env.SUBS.put(k, JSON.stringify({ endpoint: b.endpoint, ts: Date.now() }));
