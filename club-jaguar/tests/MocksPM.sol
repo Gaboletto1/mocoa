@@ -20,3 +20,8 @@ contract PReg {
     function set(uint256 u) external { usd=u; }
     function getJAGPrice() external view returns (uint256,uint256,uint256,uint256,uint256) { return (14716,usd,0,0,0); }
 }
+contract PKyc {
+    mapping(address=>uint8) public lv;
+    function set(address a,uint8 l) external { lv[a]=l; }
+    function getLevel(address a) external view returns (uint8) { return lv[a]; }
+}

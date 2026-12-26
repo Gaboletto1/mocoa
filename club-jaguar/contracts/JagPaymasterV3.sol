@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title JagPaymasterV3
+/// @notice v3: el fallback de la reserva (gas pagado con el depósito) ya NO es para cualquier dirección: solo para cuentas con
+///         KYC nivel >= 1 (las que verifica Gabriel por invitación) y con un tope de costo por operación. La v2 patrocinaba
+///         3 operaciones a cualquier cuenta nueva: un sumidero abierto del depósito.
+/// @notice v2: corrige la escala del precio en USD (la v1 cobraba 1.000.000 de veces menos) y cae a la reserva
+///         cuando la cuenta tiene JAG pero no aprobó al paymaster. El resto es igual a la v1.
+/// @notice Paymaster ERC-4337 v0.7 para Mocoa Protocol: permite que los usuarios
+///         paguen gas en JAG en vez de POL. El costo en JAG se calcula en tiempo
+///         real en cada validación, consultando:
+///           - PriceRegistry v2 (getJAGPrice) para el precio de JAG en USD.
+///           - Chainlink POL/USD feed (0xAB594600376Ec9fD91F8e885dADF0CE036862dE0,
+///             Polygon Mainnet, verificado) para convertir el costo de gas en POL a USD.
+///         Cero precios hardcoded — coherente con el principio de que AI/PriceRegistry
+///         fija todos los precios del ecosistema, sin excepción para el Paymaster.
+///
+///         Protocol Reserve NO subsidia por defecto: solo entra como fallback
+///         explícito y acotado (RESERVE_FALLBACK_LIMIT transacciones por cuenta)
+///         cuando el usuario aún no tiene JAG suficiente — análogo en espíritu al
+///         1 JAG de bienvenida de WelcomeModule, nunca un sumidero abierto.
+
+/// @dev Mismo formato PackedUserOperation que SmartAccount.sol (EntryPoint v0.7
+///      canónico de Polygon Mainnet: 0x0000000071727De22E5E9d8BAf0edAc6f37da032).
+struct PackedUserOperation {
+    address sender;
+    uint256 nonce;
+    bytes initCode;
+    bytes callData;
+    bytes32 accountGasLimits;
+    uint256 preVerificationGas;
+    bytes32 gasFees;
+    bytes paymasterAndData;
+    bytes signature;
+}
+
+interface IEntryPointStake {
+    function depositTo(address account) external payable;
+    function balanceOf(address account) external view returns (uint256);
+    function withdrawTo(address payable withdrawAddress, uint256 amount) external;
+}
+
+/// @dev Interfaz mínima contra PriceRegistry v2 real
+///      (0x519EB5229868D133450E89E6E0b6A3ae150B1713) — firma confirmada en
+///      ~/mocoa-deploy/PriceRegistry.sol, no inventada.
+interface IPriceRegistry {
+    function getJAGPrice() external view returns (
+        uint256 priceCOPCents,
+        uint256 priceUSDCents,
+        uint256 capa1COPCents,
+        uint256 capa2COPCents,
+        uint256 capa3COPCents
+    );
+}
+
+/// @dev Chainlink AggregatorV3Interface estándar.
+interface IChainlinkFeed {
+    function latestRoundData() external view returns (
+        uint80 roundId,
+        int256 answer,
+        uint256 startedAt,
+        uint256 updatedAt,
+        uint80 answeredInRound
+    );
+    function decimals() external view returns (uint8);
+}
+
+interface IComplyKYC {
+    function getLevel(address wallet) external view returns (uint8);
+}
+
+interface IJagToken {
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    function transfer(address to, uint256 amount) external returns (bool);
+    function balanceOf(address account) external view returns (uint256);
+    function allowance(address owner, address spender) external view returns (uint256);
+}
+
+contract JagPaymasterV3 {
+    enum PostOpMode { opSucceeded, opReverted, postOpReverted }
+
+    error NotEntryPoint();
+    error NotOwner();
+    error StalePrice();
+    error InsufficientJAG();
+    error ZeroAddress();
+    error NotVerified();
+    error CostTooHigh();
+
+    address public immutable entryPoint;
+    address public immutable priceRegistry;
+    address public immutable jagToken;
+    address public immutable polUsdFeed;
+    address public immutable kyc;
+    /// @notice Costo máximo (wei) de una operación que la reserva acepta cubrir. Ajustable por el dueño.
+    uint256 public maxFallbackCost = 4 ether;
+    address public owner;
+
+    /// @notice Precio del feed Chainlink se rechaza si tiene más de esta
+    ///         antigüedad — evita cobrar con un precio POL/USD desactualizado.
+    uint256 public constant MAX_PRICE_STALENESS = 1 hours;
+
+    /// @notice Límite de transacciones que Protocol Reserve puede cubrir por
+    ///         cuenta cuando el usuario no tiene JAG suficiente todavía.
+    ///         Acotado y explícito, nunca subsidio por defecto.
+    uint256 public constant RESERVE_FALLBACK_LIMIT = 3;
+
+    /// @notice Rango de precio del JAG aceptado, en USD con 18 decimales ($0,001 a $100).
+    uint256 public constant MIN_JAG_PRICE_USD18 = 1e15;
+    uint256 public constant MAX_JAG_PRICE_USD18 = 100e18;
+
+    mapping(address => uint256) public reserveFallbacksUsed;
+
+    event GasChargedInJAG(address indexed account, uint256 jagAmount, uint256 actualGasCostWei);
+    event ReserveFallbackUsed(address indexed account, uint256 fallbackNumber);
+
+    modifier onlyEntryPoint() {
+        if (msg.sender != entryPoint) revert NotEntryPoint();
+        _;
+    }
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
+
+    constructor(
+        address _entryPoint,
+        address _priceRegistry,
+        address _jagToken,
+        address _polUsdFeed,
+        address _kyc
+    ) {
+        if (
+            _entryPoint == address(0) ||
+            _priceRegistry == address(0) ||
+            _jagToken == address(0) ||
+            _polUsdFeed == address(0) ||
+            _kyc == address(0)
+        ) revert ZeroAddress();
+
+        entryPoint = _entryPoint;
+        priceRegistry = _priceRegistry;
+        jagToken = _jagToken;
+        polUsdFeed = _polUsdFeed;
+        kyc = _kyc;
+        owner = msg.sender;
+    }
+
+    /// @dev Convierte un costo en POL (wei) a su equivalente en JAG (18 decimales),
+    ///      consultando precios reales en cada llamada — sin cache, sin hardcode.
+    function _polWeiToJag(uint256 polWei) internal view returns (uint256 jagAmount) {
+        (, int256 polUsdAnswer, , uint256 updatedAt, ) = IChainlinkFeed(polUsdFeed).latestRoundData();
+        if (block.timestamp - updatedAt > MAX_PRICE_STALENESS) revert StalePrice();
+        if (polUsdAnswer <= 0) revert StalePrice();
+
+        uint8 feedDecimals = IChainlinkFeed(polUsdFeed).decimals();
+
+        (, uint256 jagPriceUSDCents, , , ) = IPriceRegistry(priceRegistry).getJAGPrice();
+        if (jagPriceUSDCents == 0) revert StalePrice();
+
+        // costoUSD en 18 decimales = polWei * precioPOLUSD / 10^feedDecimals
+        uint256 costUSD18 = (polWei * uint256(polUsdAnswer)) / (10 ** feedDecimals);
+
+        // getJAGPrice()[1] NO viene en centavos: el PriceRegistry lo calcula como priceCOPCents * 1e8 / trmCOPCents,
+        // es decir USD con 8 decimales (4.680.661 = $0,0468). La v1 lo trataba como centavos (x * 1e16) y subestimaba
+        // el cobro 1.000.000 de veces. Se lleva a 18 decimales con * 1e10 y se exige un precio verosímil
+        // (entre $0,001 y $100): si el registro cambiara de escala, la operación revierte en vez de salir regalada.
+        uint256 jagPriceUSD18 = jagPriceUSDCents * 1e10;
+        if (jagPriceUSD18 < MIN_JAG_PRICE_USD18 || jagPriceUSD18 > MAX_JAG_PRICE_USD18) revert StalePrice();
+
+        jagAmount = (costUSD18 * 1e18) / jagPriceUSD18;
+    }
+
+    /// @notice Llamado por el EntryPoint antes de ejecutar el userOp. Precobra
+    ///         el estimado en JAG (se ajusta exacto en postOp) o, si el usuario
+    ///         no tiene JAG suficiente, usa el fallback acotado del Reserve.
+    function validatePaymasterUserOp(
+        PackedUserOperation calldata userOp,
+        bytes32 /* userOpHash */,
+        uint256 maxCost
+    ) external onlyEntryPoint returns (bytes memory context, uint256 validationData) {
+        address account = userOp.sender;
+        uint256 jagNeeded = _polWeiToJag(maxCost);
+        uint256 jagBalance = IJagToken(jagToken).balanceOf(account);
+
+        // Se cobra en JAG solo si la cuenta tiene saldo Y aprobó al paymaster. Si le falta cualquiera de las dos,
+        // entra el fallback acotado de la reserva (la v1 revertía y dejaba la cuenta bloqueada: la aprobación es
+        // una operación más y su validación fallaba por lo mismo).
+        bool pulled;
+        if (jagBalance >= jagNeeded && IJagToken(jagToken).allowance(account, address(this)) >= jagNeeded) {
+            try IJagToken(jagToken).transferFrom(account, address(this), jagNeeded) returns (bool ok) { pulled = ok; } catch { pulled = false; }
+        }
+        if (pulled) {
+            context = abi.encode(account, jagNeeded, true);
+        } else {
+            // Solo cuentas verificadas (KYC >= 1) y con un costo acotado: el depósito no es un sumidero abierto.
+            if (IComplyKYC(kyc).getLevel(account) < 1) revert NotVerified();
+            if (maxCost > maxFallbackCost) revert CostTooHigh();
+            if (reserveFallbacksUsed[account] >= RESERVE_FALLBACK_LIMIT) revert InsufficientJAG();
+            reserveFallbacksUsed[account]++;
+            emit ReserveFallbackUsed(account, reserveFallbacksUsed[account]);
+            context = abi.encode(account, jagNeeded, false);
+        }
+
+        return (context, 0);
+    }
+
+    /// @notice Llamado por el EntryPoint después de ejecutar el userOp, con el
+    ///         costo REAL de gas (no el estimado). Reembolsa a favor del usuario
+    ///         si se le precobró de más; nunca cobra de más sin autorización previa.
+    function postOp(
+        PostOpMode /* mode */,
+        bytes calldata context,
+        uint256 actualGasCost,
+        uint256 /* actualUserOpFeePerGas */
+    ) external onlyEntryPoint {
+        (address account, uint256 jagPrecharged, bool paidByUser) =
+            abi.decode(context, (address, uint256, bool));
+
+        uint256 actualJag = _polWeiToJag(actualGasCost);
+
+        if (paidByUser && actualJag < jagPrecharged) {
+            IJagToken(jagToken).transfer(account, jagPrecharged - actualJag);
+        }
+        // Si actualJag > jagPrecharged (gas subió durante ejecución), el Paymaster
+        // absorbe la diferencia en vez de recobrar sin autorización previa del
+        // usuario para ese monto adicional.
+        //
+        // Si lo cubrió el Reserve (paidByUser == false), el costo real en POL ya
+        // salió del deposit del Paymaster en el EntryPoint. Protocol Reserve
+        // repone ese deposit periódicamente vía transferencia administrada por
+        // Gabriel — no hay pull automático on-chain desde la wallet de Reserve,
+        // manteniendo el principio de "fallback explícito y acotado".
+
+        emit GasChargedInJAG(account, actualJag, actualGasCost);
+    }
+
+    // ─── Gestión de deposit en el EntryPoint ────────────────────────────────
+    function depositToEntryPoint() external payable onlyOwner {
+        IEntryPointStake(entryPoint).depositTo{value: msg.value}(address(this));
+    }
+
+    function withdrawFromEntryPoint(address payable to, uint256 amount) external onlyOwner {
+        IEntryPointStake(entryPoint).withdrawTo(to, amount);
+    }
+
+    function setMaxFallbackCost(uint256 v) external onlyOwner {
+        maxFallbackCost = v;
+    }
+
+    function withdrawJAG(address to, uint256 amount) external onlyOwner {
+        IJagToken(jagToken).transfer(to, amount);
+    }
+
+    receive() external payable {}
+}
