@@ -87,6 +87,7 @@ contract JagPaymasterV3 {
     error ZeroAddress();
     error NotVerified();
     error CostTooHigh();
+    error FeeTooHigh();
 
     address public immutable entryPoint;
     address public immutable priceRegistry;
@@ -95,6 +96,9 @@ contract JagPaymasterV3 {
     address public immutable kyc;
     /// @notice Costo máximo (wei) de una operación que la reserva acepta cubrir. Ajustable por el dueño.
     uint256 public maxFallbackCost = 4 ether;
+    /// @notice Precio de gas máximo (wei por unidad) que una operación patrocinada por la reserva puede declarar. Un precio inflado hace que
+    ///         el paymaster pague de más al beneficiario del bundle (la v2 perdió 12 POL en una operación así). Ajustable por el dueño.
+    uint256 public maxFeeCap = 3000 gwei;
     address public owner;
 
     /// @notice Precio del feed Chainlink se rechaza si tiene más de esta
@@ -198,6 +202,7 @@ contract JagPaymasterV3 {
             // Solo cuentas verificadas (KYC >= 1) y con un costo acotado: el depósito no es un sumidero abierto.
             if (IComplyKYC(kyc).getLevel(account) < 1) revert NotVerified();
             if (maxCost > maxFallbackCost) revert CostTooHigh();
+            if (uint128(uint256(userOp.gasFees)) > maxFeeCap || uint128(uint256(userOp.gasFees) >> 128) > maxFeeCap) revert FeeTooHigh();
             if (reserveFallbacksUsed[account] >= RESERVE_FALLBACK_LIMIT) revert InsufficientJAG();
             reserveFallbacksUsed[account]++;
             emit ReserveFallbackUsed(account, reserveFallbacksUsed[account]);
@@ -248,6 +253,10 @@ contract JagPaymasterV3 {
 
     function setMaxFallbackCost(uint256 v) external onlyOwner {
         maxFallbackCost = v;
+    }
+
+    function setMaxFeeCap(uint256 v) external onlyOwner {
+        maxFeeCap = v;
     }
 
     function withdrawJAG(address to, uint256 amount) external onlyOwner {

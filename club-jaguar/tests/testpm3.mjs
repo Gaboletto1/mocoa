@@ -67,4 +67,11 @@ t('operación con costo sobre el tope (5 POL): revierte', (await val(OTRO,5n*E18
 await call('PTok',tok,OWN,'mint',[S(A(7)),10n*E18]); await call('PTok',tok,A(7),'approve',[S(pm),ethers.MaxUint256]);
 r = await val(A(7),COSTO); t('quien paga su gas en JAG no necesita KYC', r.ok && ctx(r)[2]===true);
 t('solo el dueño cambia el tope', (await call('JagPaymasterV3',pm,OTRO,'setMaxFallbackCost',[1n])).revert===true && (await call('JagPaymasterV3',pm,OWN,'setMaxFallbackCost',[6n*E18])).ok);
+// 10) NUEVO v3: tope al precio de gas declarado (ataque de beneficiario propio con precio inflado)
+const opf = (a,fee)=>[S(a),0n,'0x','0x','0x'+'00'.repeat(32),0n,'0x'+ (BigInt(fee)<<128n | BigInt(fee)).toString(16).padStart(64,'0'),'0x','0x'];
+const valf = (a,fee,cost)=> call('JagPaymasterV3',pm,EP,'validatePaymasterUserOp',[opf(a,fee),'0x'+'00'.repeat(32),cost]);
+await call('PKyc',kyc,OWN,'set',[S(A(8)),1]);
+t('precio de gas inflado (5.000 gwei) con KYC: revierte', (await valf(A(8),5000n*10n**9n,COSTO)).revert===true);
+t('precio razonable (100 gwei) con KYC: pasa', (await valf(A(8),100n*10n**9n,COSTO)).ok===true);
+t('solo el dueño cambia el tope de precio', (await call('JagPaymasterV3',pm,OTRO,'setMaxFeeCap',[1n])).revert===true);
 console.log(`\n${p} ok, ${f} fallan`); process.exit(f?1:0);
