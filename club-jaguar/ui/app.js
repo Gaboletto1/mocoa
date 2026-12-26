@@ -95,10 +95,15 @@ function errorPasskey(e) {
 // El Club es solo por invitación: para crear una cuenta nueva hace falta el enlace de un Clubber verificado (?ref=). Entrar a una cuenta que ya existe no lo pide.
 const refInvitacion = () => { const r = store.get('mocoa.ref') || new URLSearchParams(location.search).get('ref'); return ethers.isAddress(r || '') ? r : null; };
 async function invitacionValida() {
-  const r = refInvitacion(); if (!r) { aviso('El Club es solo por invitación. Pide el enlace a quien te invitó y ábrelo en este navegador.', 'error'); return false; }
-  let nivel = 0; try { nivel = Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [r])); } catch { aviso('No pude comprobar tu invitación ahora. Reintenta en un momento.', 'error'); return false; }
-  if (nivel < 1) { aviso('Ese enlace no es de un Clubber verificado. Pide uno válido a quien te invitó.', 'error'); return false; }
-  return true;
+  // Se prueba primero el enlace guardado (el primero que abrió) y, si ese no es de un Clubber verificado, el de esta visita: así un enlace malo no la deja bloqueada.
+  const url = new URLSearchParams(location.search).get('ref'), guardado = store.get('mocoa.ref');
+  const cand = [guardado, url].filter((x, k, a) => ethers.isAddress(x || '') && a.indexOf(x) === k);
+  if (!cand.length) { aviso('El Club es solo por invitación. Pide el enlace a quien te invitó y ábrelo en este navegador.', 'error'); return false; }
+  for (const r of cand) {
+    let nivel; try { nivel = Number(await rd(C.KYC || '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8', 'kyc', 'getLevel', [r])); } catch { aviso('No pude comprobar tu invitación ahora. Reintenta en un momento.', 'error'); return false; }
+    if (nivel >= 1) { store.set('mocoa.ref', r); return true; }
+  }
+  aviso('Ese enlace no es de un Clubber verificado. Pide uno válido a quien te invitó.', 'error'); return false;
 }
 async function crearCuenta() {
   if (!(await invitacionValida())) return;
