@@ -5,12 +5,26 @@ require('dotenv').config();
 const { ethers } = require('ethers');
 const DEP = '0xAabd0aeBA6249fca5E398073791624EAF881Ef0E';
 const NOM = { '0x0000000071727De22E5E9d8BAf0edAc6f37da032': 'EntryPoint (depósitos al paymaster)', '0xAFD0542B6475cae646F4112677216095c2681604': 'Paymaster V2', '0x9781AD6C1993dA6fe7b68457F5b30Baf501646B6': 'Marketplace v8', '0x95C13A4837945a7E1c1b3D2d4c5BBE05C33b7dbD': 'RetractWarranty V3', '0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884': 'Premios V2', '0x3f216063e9EF667583fb4eA8A9677d6e532ebB94': 'Token JAG', '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8': 'ComplyKYC', '0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4': 'Bienvenida V2', '0x5149e014810c38883B436F54507C5D839634ffA4': 'Escrow V7', '0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E': 'Registro de referidos', '(despliegue)': 'Despliegues de contratos nuevos' };
-console.log('gastoDeployer v2');
+console.log('gastoDeployer v3');
 (async () => {
   const p = new ethers.JsonRpcProvider(process.env.RPC_URL, 137, { staticNetwork: true });
-  const fin = await p.getBlockNumber(), ini = fin - 130000; // ≈ 3 días
-  const traer = async (extra) => { const o = []; let pageKey; do { const r = await p.send('alchemy_getAssetTransfers', [{ fromBlock: '0x' + ini.toString(16), toBlock: 'latest', category: ['external'], excludeZeroValue: false, withMetadata: true, maxCount: '0x3e8', order: 'asc', ...extra, ...(pageKey ? { pageKey } : {}) }]); o.push(...r.transfers); pageKey = r.pageKey; } while (pageKey); return o; };
+  const fin = await p.getBlockNumber(), ini = fin - 70000; // ≈ 40 horas
+  const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  // La consulta se parte en tramos de 7.000 bloques y cada tramo se reintenta: Alchemy corta las consultas largas.
+  const traer = async (extra) => {
+    const o = [];
+    for (let a = ini; a <= fin; a += 7000) {
+      const b = Math.min(a + 6999, fin); let pageKey;
+      do {
+        let r, k = 0;
+        for (;;) { try { r = await p.send('alchemy_getAssetTransfers', [{ fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16), category: ['external'], excludeZeroValue: false, withMetadata: true, maxCount: '0x3e8', order: 'asc', ...extra, ...(pageKey ? { pageKey } : {}) }]); break; } catch (e) { if (++k >= 4) throw e; await dormir(1500 * k); } }
+        o.push(...r.transfers); pageKey = r.pageKey;
+      } while (pageKey);
+    }
+    return o;
+  };
   const ent = await traer({ toAddress: DEP }), sal = await traer({ fromAddress: DEP });
+  console.log(`(${ent.length} movimientos de entrada y ${sal.length} de salida en el rango)`);
   let entro = 0n; console.log('\nENTRADAS de POL al deployer:');
   for (const t of ent) if (t.asset === 'POL' && Number(t.value) > 0) { entro += ethers.parseEther(String(t.value)); console.log(`  ${t.metadata.blockTimestamp.slice(0, 16)}  +${t.value} POL  desde ${t.from}`); }
   const por = {}; let gas = 0n, enviado = 0n; console.log('\nSALIDAS, una por una (fecha · destino · valor enviado · gas pagado · hash):');
