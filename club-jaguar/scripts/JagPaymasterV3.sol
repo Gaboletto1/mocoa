@@ -2,9 +2,11 @@
 pragma solidity ^0.8.20;
 
 /// @title JagPaymasterV3
-/// @notice v3: el fallback de la reserva (gas pagado con el depósito) ya NO es para cualquier dirección: solo para cuentas con
-///         KYC nivel >= 1 (las que verifica Gabriel por invitación) y con un tope de costo por operación. La v2 patrocinaba
-///         3 operaciones a cualquier cuenta nueva: un sumidero abierto del depósito.
+/// @notice v3: la v2 pagaba gas a cualquier cuenta sin mirar qué hacía la operación (una operación VACÍA con preVerificationGas de 1e12
+///         le sacó 12 POL al depósito). La v3 solo patrocina operaciones del Club: (1) el callData debe ser execute/executeBatch de la
+///         cuenta y todos sus destinos deben estar en la lista de contratos permitidos (o ser la propia cuenta); (2) costo máximo,
+///         preVerificationGas y precio de gas acotados; (3) el fallback de la reserva exige además KYC >= 1. No limita el número de
+///         operaciones ni el volumen: cualquier Clubber verificado opera cuanto quiera.
 /// @notice v2: corrige la escala del precio en USD (la v1 cobraba 1.000.000 de veces menos) y cae a la reserva
 ///         cuando la cuenta tiene JAG pero no aprobó al paymaster. El resto es igual a la v1.
 /// @notice Paymaster ERC-4337 v0.7 para Mocoa Protocol: permite que los usuarios
@@ -88,17 +90,30 @@ contract JagPaymasterV3 {
     error NotVerified();
     error CostTooHigh();
     error FeeTooHigh();
+    error GasTooHigh();
+    error BadCallData();
+    error TargetNotAllowed();
 
     address public immutable entryPoint;
     address public immutable priceRegistry;
     address public immutable jagToken;
     address public immutable polUsdFeed;
     address public immutable kyc;
-    /// @notice Costo máximo (wei) de una operación que la reserva acepta cubrir. Ajustable por el dueño.
-    uint256 public maxFallbackCost = 4 ether;
+    /// @notice Costo máximo (wei) de cualquier operación patrocinada. Ajustable por el dueño.
+    uint256 public maxOpCost = 4 ether;
+    /// @notice preVerificationGas máximo declarable (una operación normal usa menos de 100.000). Ajustable por el dueño.
+    uint256 public maxPreVerificationGas = 300_000;
+    /// @notice Contratos del Club a los que una operación patrocinada puede llamar. Lo mantiene el dueño al desplegar contratos nuevos.
+    mapping(address => bool) public allowedTarget;
+    event TargetSet(address indexed target, bool allowed);
+    bytes4 private constant EXECUTE = bytes4(keccak256("execute(address,uint256,bytes)"));
+    bytes4 private constant EXECUTE_BATCH = bytes4(keccak256("executeBatch(address[],uint256[],bytes[])"));
     /// @notice Precio de gas máximo (wei por unidad) que una operación patrocinada por la reserva puede declarar. Un precio inflado hace que
     ///         el paymaster pague de más al beneficiario del bundle (la v2 perdió 12 POL en una operación así). Ajustable por el dueño.
     uint256 public maxFeeCap = 3000 gwei;
+    /// @notice Propina máxima (maxPriorityFeePerGas) que una operación patrocinada puede declarar. El precio efectivo que se paga es
+    ///         min(maxFeePerGas, basefee + propina): acotar la propina impide inflar el precio pagado al beneficiario. Ajustable por el dueño.
+    uint256 public maxPriorityCap = 200 gwei;
     address public owner;
 
     /// @notice Precio del feed Chainlink se rechaza si tiene más de esta
@@ -134,7 +149,8 @@ contract JagPaymasterV3 {
         address _priceRegistry,
         address _jagToken,
         address _polUsdFeed,
-        address _kyc
+        address _kyc,
+        address[] memory _allowed
     ) {
         if (
             _entryPoint == address(0) ||
@@ -150,6 +166,7 @@ contract JagPaymasterV3 {
         polUsdFeed = _polUsdFeed;
         kyc = _kyc;
         owner = msg.sender;
+        for (uint256 i; i < _allowed.length; i++) { allowedTarget[_allowed[i]] = true; emit TargetSet(_allowed[i], true); }
     }
 
     /// @dev Convierte un costo en POL (wei) a su equivalente en JAG (18 decimales),
@@ -177,6 +194,22 @@ contract JagPaymasterV3 {
         jagAmount = (costUSD18 * 1e18) / jagPriceUSD18;
     }
 
+    /// @dev El callData debe ser execute o executeBatch de la cuenta, con todos los destinos permitidos (o la propia cuenta).
+    function _checkCallData(address account, bytes calldata cd) internal view {
+        if (cd.length < 4) revert BadCallData();
+        bytes4 sel = bytes4(cd[:4]);
+        if (sel == EXECUTE) {
+            (address dest, , ) = abi.decode(cd[4:], (address, uint256, bytes));
+            if (dest != account && !allowedTarget[dest]) revert TargetNotAllowed();
+        } else if (sel == EXECUTE_BATCH) {
+            (address[] memory ds, , ) = abi.decode(cd[4:], (address[], uint256[], bytes[]));
+            if (ds.length == 0 || ds.length > 10) revert BadCallData();
+            for (uint256 i; i < ds.length; i++) if (ds[i] != account && !allowedTarget[ds[i]]) revert TargetNotAllowed();
+        } else {
+            revert BadCallData();
+        }
+    }
+
     /// @notice Llamado por el EntryPoint antes de ejecutar el userOp. Precobra
     ///         el estimado en JAG (se ajusta exacto en postOp) o, si el usuario
     ///         no tiene JAG suficiente, usa el fallback acotado del Reserve.
@@ -186,6 +219,12 @@ contract JagPaymasterV3 {
         uint256 maxCost
     ) external onlyEntryPoint returns (bytes memory context, uint256 validationData) {
         address account = userOp.sender;
+        // Reglas para TODA operación patrocinada (cualquiera que sea quien paga): solo operaciones del Club y con gas acotado.
+        if (maxCost > maxOpCost) revert CostTooHigh();
+        if (userOp.preVerificationGas > maxPreVerificationGas) revert GasTooHigh();
+        if (uint128(uint256(userOp.gasFees)) > maxFeeCap) revert FeeTooHigh();
+        if (uint128(uint256(userOp.gasFees) >> 128) > maxPriorityCap) revert FeeTooHigh();
+        _checkCallData(account, userOp.callData);
         uint256 jagNeeded = _polWeiToJag(maxCost);
         uint256 jagBalance = IJagToken(jagToken).balanceOf(account);
 
@@ -199,10 +238,8 @@ contract JagPaymasterV3 {
         if (pulled) {
             context = abi.encode(account, jagNeeded, true);
         } else {
-            // Solo cuentas verificadas (KYC >= 1) y con un costo acotado: el depósito no es un sumidero abierto.
+            // El fallback de la reserva (gas pagado con el depósito) es solo para cuentas verificadas (KYC >= 1).
             if (IComplyKYC(kyc).getLevel(account) < 1) revert NotVerified();
-            if (maxCost > maxFallbackCost) revert CostTooHigh();
-            if (uint128(uint256(userOp.gasFees)) > maxFeeCap || uint128(uint256(userOp.gasFees) >> 128) > maxFeeCap) revert FeeTooHigh();
             if (reserveFallbacksUsed[account] >= RESERVE_FALLBACK_LIMIT) revert InsufficientJAG();
             reserveFallbacksUsed[account]++;
             emit ReserveFallbackUsed(account, reserveFallbacksUsed[account]);
@@ -251,12 +288,25 @@ contract JagPaymasterV3 {
         IEntryPointStake(entryPoint).withdrawTo(to, amount);
     }
 
-    function setMaxFallbackCost(uint256 v) external onlyOwner {
-        maxFallbackCost = v;
+    function setMaxOpCost(uint256 v) external onlyOwner {
+        maxOpCost = v;
+    }
+
+    function setMaxPreVerificationGas(uint256 v) external onlyOwner {
+        maxPreVerificationGas = v;
+    }
+
+    function setAllowedTarget(address t, bool ok) external onlyOwner {
+        allowedTarget[t] = ok;
+        emit TargetSet(t, ok);
     }
 
     function setMaxFeeCap(uint256 v) external onlyOwner {
         maxFeeCap = v;
+    }
+
+    function setMaxPriorityCap(uint256 v) external onlyOwner {
+        maxPriorityCap = v;
     }
 
     function withdrawJAG(address to, uint256 amount) external onlyOwner {

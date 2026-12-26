@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mocoa — despliega JagPaymasterV3 (solo patrocina cuentas con KYC >= 1) y le deposita POL. El V2 era un sumidero abierto. Ejecutar en ~/mocoa-deploy (usa su .env).
+// Mocoa — despliega JagPaymasterV3 (solo patrocina operaciones del Club, con costo y gas acotados; el fallback de la reserva exige KYC >= 1) y le deposita POL. El V2 era un sumidero abierto. Ejecutar en ~/mocoa-deploy (usa su .env).
 // Sin --ejecutar: compila, lee precios y depósito, y muestra el plan sin enviar nada.
 // --ejecutar --monto 5  despliega V3, recupera lo que quede en el V2 y deposita 5 POL (más lo recuperado) en el V3.
 // --ejecutar --nuevo 0x retoma solo el traslado del depósito hacia un V2 ya desplegado.
@@ -15,6 +15,13 @@ const D = {
   JAG: A('0x3f216063e9EF667583fb4eA8A9677d6e532ebB94'), FEED: A('0xAB594600376Ec9fD91F8e885dADF0CE036862dE0'),
   VIEJO: A('0xAFD0542B6475cae646F4112677216095c2681604'), KYC: A('0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8'),
 };
+// Contratos del Club a los que una operación patrocinada puede llamar (los de ui/config.json). Todo lo demás, el paymaster lo rechaza.
+const PERMITIDOS = {
+  JAG: '0x3f216063e9EF667583fb4eA8A9677d6e532ebB94', WELCOME: '0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4', MARKET: '0x9781AD6C1993dA6fe7b68457F5b30Baf501646B6',
+  REWARD: '0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884', ESCROW: '0x5149e014810c38883B436F54507C5D839634ffA4', RETRACT: '0x95C13A4837945a7E1c1b3D2d4c5BBE05C33b7dbD',
+  REF_REGISTRO: '0x09abf82daD112C17B0668F6ad17F9f4f2340Fe4E', NETWORK: '0x658FAfC60ccF4574CeBEdec3EaFF56432d54b1E0', RECOVERY: '0x8c74C9cbe94623e994d4cDc2815119Baa4d0819E',
+};
+const LISTA = Object.values(PERMITIDOS).map(A);
 const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
 (async () => {
   if (!process.env.RPC_URL) fallo('Falta RPC_URL en .env');
@@ -42,6 +49,8 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
   console.log(`JAG = $${jagUsd.toFixed(4)} · POL = $${polUsd.toFixed(4)} (feed de hace ${edad} s)`);
   if (!(jagUsd >= 0.001 && jagUsd <= 100)) fallo('El precio del JAG no es verosímil. NO se despliega.');
   if (edad > 3600) fallo('El feed POL/USD tiene más de 1 hora: el paymaster rechazaría todas las operaciones.');
+  for (const [n, a] of Object.entries(PERMITIDOS)) if ((await p.getCode(a)) === '0x') fallo(`En la lista permitida, ${n} (${a}) no tiene contrato.`);
+  console.log(`Destinos permitidos (${LISTA.length}): ${Object.keys(PERMITIDOS).join(', ')}`);
   console.log(`Cobro estimado: 2,4 POL de gas ≈ ${(2.4 * polUsd / jagUsd).toFixed(2)} JAG`);
   const dep = await ep.balanceOf(D.VIEJO), owner = await viejo.owner();
   console.log(`Depósito del paymaster viejo: ${ethers.formatEther(dep)} POL · dueño: ${owner}`);
@@ -56,11 +65,14 @@ const fallo = (m) => { console.error('✗ ' + m); process.exit(1); };
   if (ni >= 0) { addr = A(process.argv[ni + 1] || fallo('Uso: --nuevo 0x<direccion del V2>')); if ((await p.getCode(addr)) === '0x') fallo('No hay contrato en esa dirección.'); console.log('Usando V2 ya desplegado:', addr); }
   else {
     const fab = new ethers.ContractFactory(c.abi, '0x' + c.evm.bytecode.object, w);
-    const dtx = await fab.getDeployTransaction(D.EP, D.PRICE, D.JAG, D.FEED, D.KYC);
+    const dtx = await fab.getDeployTransaction(D.EP, D.PRICE, D.JAG, D.FEED, D.KYC, LISTA);
     const m = await w.sendTransaction({ ...dtx, ...(await opts(dtx)) });
     console.log('deploy tx', m.hash); const rc = await m.wait(); addr = rc.contractAddress;
     console.log('JagPaymasterV3:', addr);
   }
+  { const v = new ethers.Contract(addr, ['function allowedTarget(address) view returns (bool)', 'function maxOpCost() view returns (uint256)', 'function maxPreVerificationGas() view returns (uint256)', 'function maxPriorityCap() view returns (uint256)'], p);
+    for (const [n, a] of Object.entries(PERMITIDOS)) if (!(await v.allowedTarget(a))) fallo(`El paymaster ${addr} NO tiene permitido ${n}. No se deposita nada.`);
+    console.log(`✓ Verificado en cadena: ${LISTA.length} destinos permitidos · costo máx ${ethers.formatEther(await v.maxOpCost())} POL · preVerificationGas máx ${await v.maxPreVerificationGas()} · propina máx ${ethers.formatUnits(await v.maxPriorityCap(), 'gwei')} gwei`); }
   try { fs.writeFileSync('deployed-paymaster-v3.json', JSON.stringify({ JagPaymasterV3: addr }, null, 2)); } catch (e) { console.error('(no se pudo guardar el JSON: ' + e.message + ')'); }
   try {
     const actual = await ep.balanceOf(D.VIEJO); let retirado = 0n;
