@@ -71,17 +71,22 @@ async function transferencias(env, params) {
   const r = await fetch(env.ALCHEMY_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers', params: [params] }) });
   const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
 }
+const FUENTES = ['0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3', '0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4', '0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884']; // Reserva, bienvenida V2, premios V2
 async function refrescarRed(env) {
-  const est = JSON.parse(await env.SUBS.get('red') || 'null') || { desde: 0, refs: {}, ts: 0 };
-  let pageKey, maxB = est.desde - 1; const pend = new Set();
-  do {
-    const r = await transferencias(env, { fromBlock: '0x' + est.desde.toString(16), toBlock: 'latest', fromAddress: env.RESERVA, contractAddresses: [env.JAG], category: ['erc20'], excludeZeroValue: true, maxCount: '0x3e8', ...(pageKey ? { pageKey } : {}) });
-    for (const t of r.transfers) { if (t.to) pend.add(getAddress(t.to)); maxB = Math.max(maxB, parseInt(t.blockNum, 16)); }
-    pageKey = r.pageKey;
-  } while (pageKey);
+  const est = JSON.parse(await env.SUBS.get('red2') || 'null') || { d: {}, refs: {}, ts: 0 };
+  const pend = new Set();
+  for (const src of FUENTES) {
+    let pageKey, desde = est.d[src] || 0, maxB = desde - 1;
+    do {
+      const r = await transferencias(env, { fromBlock: '0x' + desde.toString(16), toBlock: 'latest', fromAddress: src, contractAddresses: [env.JAG], category: ['erc20'], excludeZeroValue: true, maxCount: '0x3e8', ...(pageKey ? { pageKey } : {}) });
+      for (const t of r.transfers) { if (t.to) pend.add(getAddress(t.to)); maxB = Math.max(maxB, parseInt(t.blockNum, 16)); }
+      pageKey = r.pageKey;
+    } while (pageKey);
+    est.d[src] = maxB + 1;
+  }
   for (const a of Object.keys(est.refs)) if (est.refs[a] === CERO) pend.add(a); // los que aún no tenían referidor se vuelven a mirar
   for (const a of pend) { const [r] = IR.decodeFunctionResult('referredBy', await rpc(env, env.REGISTRO, IR.encodeFunctionData('referredBy', [a]))); est.refs[getAddress(a)] = r.toLowerCase(); }
-  est.desde = maxB + 1; est.ts = Date.now(); await env.SUBS.put('red', JSON.stringify(est)); return { candidatos: Object.keys(est.refs).length };
+  est.ts = Date.now(); await env.SUBS.put('red2', JSON.stringify(est)); return { candidatos: Object.keys(est.refs).length };
 }
 
 async function revisar(env) {
@@ -111,7 +116,7 @@ export default {
     }
     if (u.pathname === '/referidos' && req.method === 'GET') {
       const a = u.searchParams.get('address') || ''; let dir; try { dir = getAddress(a).toLowerCase(); } catch { return json({ error: 'direccion' }, 400, { 'access-control-allow-origin': '*' }); }
-      const est = JSON.parse(await env.SUBS.get('red') || 'null'); const cab = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
+      const est = JSON.parse(await env.SUBS.get('red2') || 'null'); const cab = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
       if (!est) { ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); return json({ n: null, calculando: true }, 200, cab); }
       if (Date.now() - est.ts > 120000) ctx.waitUntil(refrescarRed(env).catch((e) => console.log('error red ' + e.message))); // se actualiza sola al consultar
       return json({ n: Object.values(est.refs).filter((r) => r === dir).length, ts: est.ts }, 200, cab);
