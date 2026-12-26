@@ -54,7 +54,7 @@ const etiqueta = (a) => {
 };
 const corta = (a) => a.slice(0, 8) + '…' + a.slice(-6);
 
-console.log('cuenta v1');
+console.log('cuenta v2');
 let w;
 try { w = ethers.getAddress(process.argv[2] || ''); } catch { console.error('✗ Uso: node cuenta.js <wallet>'); process.exit(1); }
 
@@ -63,31 +63,80 @@ try { console.log(execFileSync(process.execPath, [path.join(__dirname, 'estadoCu
 catch (e) { console.log('(estado no disponible: ' + String(e.stderr || e.message).trim().slice(0, 160) + ')'); }
 
 // 2) Movimientos de JAG
-(async () => {
+const TOPIC = ethers.id('Transfer(address,address,uint256)');
+const DESDE = 90500000; // antes de crearse el token no hay eventos
+async function viaBlockscout() {
   const items = [];
-  let url = `https://polygon.blockscout.com/api/v2/addresses/${w}/token-transfers?type=ERC-20&token=${JAG}`;
+  const base = `https://polygon.blockscout.com/api/v2/addresses/${w}/token-transfers?type=ERC-20&token=${JAG}`;
+  let url = base;
   for (let pag = 0; pag < 10 && url; pag++) {
-    const r = await fetch(url, { headers: { accept: 'application/json' } });
-    if (!r.ok) throw new Error('Blockscout respondió ' + r.status);
+    const r = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0' } });
+    if (!r.ok) throw new Error('Blockscout ' + r.status);
     const j = await r.json();
     items.push(...(j.items || []));
     const n = j.next_page_params;
-    url = n ? `https://polygon.blockscout.com/api/v2/addresses/${w}/token-transfers?type=ERC-20&token=${JAG}&` + new URLSearchParams(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, String(v)]))) : null;
+    url = n ? base + '&' + new URLSearchParams(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, String(v)]))) : null;
   }
-  items.reverse(); // del más viejo al más nuevo
+  return items.reverse();
+}
+async function viaRpc() {
+  require('dotenv').config();
+  const urls = [process.env.RPC_URL, 'https://polygon.drpc.org'].filter(Boolean);
+  const provs = urls.map((u) => new ethers.JsonRpcProvider(u, 137, { staticNetwork: true }));
+  const pad = ethers.zeroPadValue(w, 32);
+  const alto = await provs[0].getBlockNumber();
+  const tramos = [];
+  const logs = [];
+  const pedir = async (filtro, desde, hasta, paso) => {
+    for (let b = desde; b <= hasta;) {
+      const e = Math.min(b + paso - 1, hasta);
+      let ok = false;
+      for (const p of provs) {
+        try { logs.push(...(await p.getLogs({ address: JAG, topics: filtro, fromBlock: b, toBlock: e }))); ok = true; break; } catch { /* siguiente RPC */ }
+      }
+      if (ok) b = e + 1;
+      else if (paso > 2000) paso = Math.floor(paso / 2);
+      else throw new Error('ningún RPC acepta getLogs');
+    }
+  };
+  process.stdout.write('  (leyendo eventos desde el RPC; puede tardar un minuto)\n');
+  const N = 6, tam = Math.ceil((alto - DESDE) / N);
+  for (const filtro of [[TOPIC, pad], [TOPIC, null, pad]]) {
+    const hilos = [];
+    for (let i = 0; i < N; i++) hilos.push(pedir(filtro, DESDE + i * tam, Math.min(DESDE + (i + 1) * tam - 1, alto), 200000));
+    await Promise.all(hilos);
+  }
+  const vistos = new Set(), items = [], cacheB = {};
+  logs.sort((x, y) => x.blockNumber - y.blockNumber || x.index - y.index);
+  for (const l of logs) {
+    const k = l.transactionHash + ':' + l.index;
+    if (vistos.has(k)) continue;
+    vistos.add(k);
+    if (!(l.blockNumber in cacheB)) { try { cacheB[l.blockNumber] = (await provs[0].getBlock(l.blockNumber)).timestamp; } catch { cacheB[l.blockNumber] = 0; } }
+    items.push({
+      from: { hash: '0x' + l.topics[1].slice(26) }, to: { hash: '0x' + l.topics[2].slice(26) },
+      total: { value: BigInt(l.data).toString(), decimals: 18 },
+      timestamp: cacheB[l.blockNumber] ? new Date(cacheB[l.blockNumber] * 1000).toISOString() : ''
+    });
+  }
+  return items;
+}
+(async () => {
+  let items;
+  try { items = await viaBlockscout(); }
+  catch (e) { console.log('(Blockscout no respondió: ' + (e.message || e) + '; uso tu RPC)'); items = await viaRpc(); }
   let ent = 0, sal = 0;
   console.log(`Movimientos de JAG (${items.length}):`);
   for (const t of items) {
     const de = ethers.getAddress(t.from.hash), a = ethers.getAddress(t.to.hash);
     const entra = a === w;
     const otro = entra ? de : a;
-    const dec = Number(t.total?.decimals ?? 18);
-    const monto = Number(ethers.formatUnits(t.total?.value ?? '0', dec));
+    const monto = Number(ethers.formatUnits(t.total?.value ?? '0', Number(t.total?.decimals ?? 18)));
     entra ? (ent += monto) : (sal += monto);
     const fecha = (t.timestamp || t.block_timestamp || '').slice(0, 16).replace('T', ' ');
-    const cont = etiqueta(otro) || ((entra ? t.from : t.to).is_contract ? 'contrato sin etiquetar' : 'wallet sin etiquetar');
+    const cont = etiqueta(otro) || ((entra ? t.from : t.to).is_contract ? 'contrato sin etiquetar' : 'sin etiqueta');
     console.log(`  ${fecha}  ${entra ? 'IN ' : 'OUT'}  ${String(monto).padStart(10)}  ${entra ? 'de' : 'a '} ${otro}  ${cont}`);
   }
   console.log(`Total entró ${ent} · salió ${sal} · neto ${ent - sal}`);
-  console.log('(las contrapartes sin etiquetar: agrégalas en etiquetas.json como {"0x...":"texto"})');
+  console.log('(contrapartes sin etiqueta: agrégalas en etiquetas.json como {"0x...":"texto"})');
 })().catch((e) => { console.error('✗ Movimientos no disponibles: ' + (e.message || e)); process.exit(1); });
