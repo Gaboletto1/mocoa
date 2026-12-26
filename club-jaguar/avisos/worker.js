@@ -72,13 +72,22 @@ async function transferencias(env, params) {
   const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
 }
 const FUENTES = ['0x54E1E4f638E8B4Cc3dfe01a68E3D3742FE1001b3', '0x85479Ba8C7AA029f8fb4BCD340B37042Fd6e69c4', '0xc6E14Ad7e46503a9708E0B530E941f0Ef78ea884']; // Reserva, bienvenida V2, premios V2
-// Referidos = quienes abrieron cuenta con tu enlace (registrados en el servicio) ∪ quienes ya reclamaron con tu dirección como referidor (cadena).
+// Referidos = cuentas registradas con tu enlace que ya están verificadas (KYC >= 1: existen de verdad en el Club) ∪ quienes ya reclamaron con tu dirección como referidor (cadena).
+// Registros sin verificar no cuentan (evita inflar el contador con direcciones falsas); se informan aparte como "pendientes". Lo ya verificado se recuerda en KV.
+const IK = new Interface(['function getLevel(address) view returns (uint8)']);
+const KYC_ADDR = '0xaFC7b835e8AAC215F08866a546F8C054fFbA83C8';
 async function contar(env, est, dir) {
   const reg = new Set(); let cursor;
   do { const l = await env.SUBS.list({ prefix: 'r:' + dir + ':', cursor }); for (const k of l.keys) reg.add(k.name.split(':')[2]); cursor = l.list_complete ? undefined : l.cursor; } while (cursor);
+  const ok = new Set(); let pend = 0, presupuesto = 25; // máximo 25 lecturas nuevas por consulta
+  for (const a of reg) {
+    if (await env.SUBS.get('ex:' + a)) { ok.add(a); continue; }
+    if (presupuesto-- <= 0) { pend++; continue; }
+    try { const [lv] = IK.decodeFunctionResult('getLevel', await rpc(env, env.KYC || KYC_ADDR, IK.encodeFunctionData('getLevel', [getAddress(a)]))); if (Number(lv) >= 1) { ok.add(a); await env.SUBS.put('ex:' + a, '1'); } else pend++; } catch { pend++; }
+  }
   const cad = Object.entries(est.refs).filter(([, r]) => r === dir).map(([a]) => a.toLowerCase());
-  const todos = new Set([...reg, ...cad]);
-  return { n: todos.size, reclamaron: cad.length, ts: est.ts };
+  const todos = new Set([...ok, ...cad]);
+  return { n: todos.size, pendientes: pend, reclamaron: cad.length, ts: est.ts };
 }
 async function refrescarRed(env) {
   const est = JSON.parse(await env.SUBS.get('red2') || 'null') || { d: {}, refs: {}, ts: 0 };

@@ -316,7 +316,7 @@ async function contarReferidos() {
   if (!C.AVISOS_URL) { errorRed = 'servicio de lectura aún no activado'; return null; }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(C.AVISOS_URL + '/referidos?address=' + ACC.address, { cache: 'no-store' }); if (!r.ok) { errorRed = 'servicio ' + r.status; return null; }
-    const j = await r.json(); if (typeof j.n === 'number') { store.set('mocoa.red.' + ACC.address, { n: j.n }); return j.n; }
+    const j = await r.json(); if (typeof j.n === 'number') { store.set('mocoa.red.' + ACC.address, { n: j.n, p: j.pendientes || 0 }); return j; }
     await new Promise((ok) => setTimeout(ok, 2500)); // primera vez: el servicio está calculando
   }
   errorRed = 'el servicio sigue calculando'; return null;
@@ -340,9 +340,9 @@ async function pintarRed() {
   const acc = await rd(C.REF_REGISTRO, 'rr', 'accrued', [ACC.address]).catch(() => null);
   const f = (v) => fmt(v) + ' JAG' + (TASA ? ' (≈ ' + cop(Number(ethers.formatUnits(v, 18)) * TASA) + ' COP)' : '');
   $('red-saldo').textContent = acc === null ? '' : 'Saldo de referidos por cobrar: ' + f(acc);
-  const prev = store.get('mocoa.red.' + ACC.address); if (prev && prev.n !== undefined) $('red-ref').textContent = `Referidos directos: ${prev.n}`;
+  const prev = store.get('mocoa.red.' + ACC.address); if (prev && prev.n !== undefined) $('red-ref').textContent = `Referidos directos: ${prev.n}` + (prev.p ? ` · ${prev.p} esperando verificación` : '');
   const n = await contarReferidos().catch(() => null);
-  $('red-ref').textContent = n === null ? ((prev && prev.n !== undefined) ? `Referidos directos: ${prev.n} (no pude actualizar ahora)` : 'No pude contar tus referidos ahora (' + (errorRed || 'sin detalle') + '). Reintenta más tarde.') : `Referidos directos: ${n}`;
+  $('red-ref').textContent = n === null ? ((prev && prev.n !== undefined) ? `Referidos directos: ${prev.n} (no pude actualizar ahora)` : 'No pude contar tus referidos ahora (' + (errorRed || 'sin detalle') + '). Reintenta más tarde.') : `Referidos directos: ${n.n}` + (n.pendientes ? ` · ${n.pendientes} esperando verificación` : '');
 }
 
 // ── Novedades y avisos ──
