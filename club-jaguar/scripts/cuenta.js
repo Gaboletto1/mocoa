@@ -54,7 +54,7 @@ const etiqueta = (a) => {
 };
 const corta = (a) => a.slice(0, 8) + '…' + a.slice(-6);
 
-console.log('cuenta v2');
+console.log('cuenta v3');
 let w;
 try { w = ethers.getAddress(process.argv[2] || ''); } catch { console.error('✗ Uso: node cuenta.js <wallet>'); process.exit(1); }
 
@@ -79,28 +79,46 @@ async function viaBlockscout() {
   }
   return items.reverse();
 }
+async function viaEtherscan() {
+  require('dotenv').config({ quiet: true });
+  const k = process.env.ETHERSCAN_API_KEY;
+  if (!k) throw new Error('sin ETHERSCAN_API_KEY en .env');
+  const r = await fetch(`https://api.etherscan.io/v2/api?chainid=137&module=account&action=tokentx&contractaddress=${JAG}&address=${w}&startblock=0&endblock=99999999&sort=asc&apikey=${k}`);
+  const j = await r.json();
+  if (j.status !== '1' && !Array.isArray(j.result)) throw new Error('Etherscan: ' + (j.result || j.message));
+  return (Array.isArray(j.result) ? j.result : []).map((x) => ({
+    from: { hash: x.from }, to: { hash: x.to }, total: { value: x.value, decimals: Number(x.tokenDecimal || 18) },
+    timestamp: new Date(Number(x.timeStamp) * 1000).toISOString()
+  }));
+}
 async function viaRpc() {
-  require('dotenv').config();
+  require('dotenv').config({ quiet: true });
   const urls = [process.env.RPC_URL, 'https://polygon.drpc.org'].filter(Boolean);
   const provs = urls.map((u) => new ethers.JsonRpcProvider(u, 137, { staticNetwork: true }));
   const pad = ethers.zeroPadValue(w, 32);
   const alto = await provs[0].getBlockNumber();
   const tramos = [];
   const logs = [];
+  let ultimoErr = '';
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
   const pedir = async (filtro, desde, hasta, paso) => {
     for (let b = desde; b <= hasta;) {
       const e = Math.min(b + paso - 1, hasta);
       let ok = false;
-      for (const p of provs) {
-        try { logs.push(...(await p.getLogs({ address: JAG, topics: filtro, fromBlock: b, toBlock: e }))); ok = true; break; } catch { /* siguiente RPC */ }
+      for (let intento = 0; intento < 3 && !ok; intento++) {
+        for (const p of provs) {
+          try { logs.push(...(await p.getLogs({ address: JAG, topics: filtro, fromBlock: b, toBlock: e }))); ok = true; break; }
+          catch (err) { ultimoErr = String(err.shortMessage || err.message).slice(0, 160); }
+        }
+        if (!ok) await dormir(1500 * (intento + 1));
       }
       if (ok) b = e + 1;
-      else if (paso > 2000) paso = Math.floor(paso / 2);
-      else throw new Error('ningún RPC acepta getLogs');
+      else if (paso > 500) paso = Math.floor(paso / 2);
+      else throw new Error('ningún RPC acepta getLogs. Último error: ' + ultimoErr);
     }
   };
   process.stdout.write('  (leyendo eventos desde el RPC; puede tardar un minuto)\n');
-  const N = 6, tam = Math.ceil((alto - DESDE) / N);
+  const N = 2, tam = Math.ceil((alto - DESDE) / N);
   for (const filtro of [[TOPIC, pad], [TOPIC, null, pad]]) {
     const hilos = [];
     for (let i = 0; i < N; i++) hilos.push(pedir(filtro, DESDE + i * tam, Math.min(DESDE + (i + 1) * tam - 1, alto), 200000));
@@ -124,7 +142,11 @@ async function viaRpc() {
 (async () => {
   let items;
   try { items = await viaBlockscout(); }
-  catch (e) { console.log('(Blockscout no respondió: ' + (e.message || e) + '; uso tu RPC)'); items = await viaRpc(); }
+  catch (e1) {
+    console.log('(Blockscout: ' + (e1.message || e1) + ')');
+    try { items = await viaEtherscan(); }
+    catch (e2) { console.log('(Etherscan: ' + (e2.message || e2) + '; uso tu RPC)'); items = await viaRpc(); }
+  }
   let ent = 0, sal = 0;
   console.log(`Movimientos de JAG (${items.length}):`);
   for (const t of items) {
